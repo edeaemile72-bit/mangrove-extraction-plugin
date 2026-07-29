@@ -32,12 +32,12 @@ Le projet est porté par un géographe télédétectionniste et cartographe. L'e
 
 ```
 mangrove_extraction_plugin/
-├── metadata.txt
-├── mangrove_extraction/
+├── mangrove_extraction/            # dossier chargé tel quel par QGIS
 │   ├── __init__.py
-│   ├── plugin.py              # point d'entrée QGIS
-│   ├── ui/                    # fichiers .ui et logique d'interface
-│   └── core/                  # logique métier pure Python (testable hors QGIS)
+│   ├── metadata.txt                # doit être directement dans ce dossier pour que QGIS reconnaisse le plugin
+│   ├── plugin.py                   # point d'entrée QGIS
+│   ├── ui/                         # fichiers .ui et logique d'interface
+│   └── core/                       # logique métier pure Python (testable hors QGIS)
 │       ├── preprocessing.py
 │       ├── indices.py
 │       ├── classification.py
@@ -48,6 +48,8 @@ mangrove_extraction_plugin/
 ├── METHODOLOGY.md
 └── README.md
 ```
+
+`metadata.txt` et `plugin.py` doivent impérativement se trouver au même niveau que `__init__.py`, dans `mangrove_extraction/` — pas à la racine du dépôt. QGIS charge un plugin depuis un unique dossier (celui copié dans `.../python/plugins/`) qui doit contenir directement `metadata.txt` et `__init__.py` ; la racine du dépôt git n'est pas ce dossier.
 
 ## Ce qu'il ne faut pas faire
 
