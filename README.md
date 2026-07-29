@@ -21,3 +21,7 @@ Scaffolding initial uniquement : le plugin se charge dans QGIS et affiche un mes
 ## Développement
 
 La logique métier (indices spectraux, classification, validation) est écrite en Python pur dans `mangrove_extraction/core/`, indépendante de `qgis.core`/`qgis.gui`, afin d'être testable avec `pytest` sans lancer QGIS.
+
+Pour exécuter les tests : `pip install -r requirements-dev.txt` puis `pytest`.
+
+**Dépannage (Windows) :** si une variable d'environnement `PROJ_LIB`/`PROJ_DATA` système pointe vers l'installation PROJ d'un autre logiciel (ex. PostGIS), `rasterio`/`pyogrio` peuvent échouer à résoudre un CRS (`CRSError`). Désactiver ces variables pour la session (`PROJ_LIB= PROJ_DATA= pytest` en shell POSIX) permet à `rasterio` d'utiliser son propre PROJ embarqué.

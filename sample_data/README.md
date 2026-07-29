@@ -31,11 +31,13 @@ sample_data/
 │   ├── T31NDH_20260527T100551_B03_10m.jp2        # vert
 │   ├── T31NDH_20260527T100551_B04_10m.jp2        # rouge
 │   └── T31NDH_20260527T100551_B08_10m.jp2        # proche infrarouge
-└── subset/                                       # sous-extrait de test, versionné dans git (~1,2 Mo)
-    ├── T31NDH_20260527T100551_B02_10m_subset.tif
-    ├── T31NDH_20260527T100551_B03_10m_subset.tif
-    ├── T31NDH_20260527T100551_B04_10m_subset.tif
-    └── T31NDH_20260527T100551_B08_10m_subset.tif
+├── subset/                                       # sous-extrait de test, versionné dans git (~1,2 Mo)
+│   ├── T31NDH_20260527T100551_B02_10m_subset.tif
+│   ├── T31NDH_20260527T100551_B03_10m_subset.tif
+│   ├── T31NDH_20260527T100551_B04_10m_subset.tif
+│   └── T31NDH_20260527T100551_B08_10m_subset.tif
+└── ground_truth/                                 # vérité terrain digitalisée manuellement, versionnée dans git
+    └── Mangrove_AOI.shp (+ .dbf/.shx/.prj/.cpg/.qmd)
 ```
 
 `R10m/` (≈246 Mo pour les 4 bandes) est exclu du dépôt git (voir `.gitignore`) : trop volumineux pour être versionné et non nécessaire à la reproductibilité, puisque le sous-extrait dans `subset/` suffit pour les tests unitaires du module `core/`. Seul `subset/` est suivi par git.
@@ -54,3 +56,11 @@ Vérifié avec GDAL (`gdalinfo -stats`, `gdalsrsinfo`) sur les 4 bandes de `subs
 Les 4 bandes partagent exactement la même grille (origine, taille, résolution) et le même CRS : elles sont superposables pixel à pixel sans ré-échantillonnage. Aucune valeur nulle/vide constatée.
 
 **Anomalie corrigée en amont de ce sous-extrait :** un premier dépôt de données dans `sample_data/` présentait 3 bandes sur 4 entièrement à zéro et une incohérence de CRS/grille entre B02/B03 (EPSG:32631) et B04/B08 (EPSG:32628, coordonnées incompatibles avec une UTM réelle). Ces fichiers ont été remplacés par le dépôt actuel (format `.jp2`, nommage SAFE standard) avant la découpe ci-dessus.
+
+## Vérité terrain (`ground_truth/`)
+
+`Mangrove_AOI.shp` : 28 polygones digitalisés manuellement, CRS EPSG:32631 (cohérent avec `subset/`), champ `Classe` (entier, sans valeur nulle) : **11 polygones classe 1 (mangrove)**, **17 polygones classe 0 (non-mangrove** : cocoteraie, fourré littoral marécageux, océan, plan d'eau, route bitumée, sable côtier, sol nu, zone habitée). Rasterisé sur la grille de `subset/` via `core/ground_truth.rasterize_ground_truth()` (voir `METHODOLOGY.md`) : 195 pixels mangrove / 133 869 non-mangrove.
+
+**Historique :** un premier dépôt sous ce même nom de fichier ne contenait ni champ de classe ni polygone non-mangrove (11 polygones, tous étiquetés "Mangrove" via un champ `descriptio`) — remplacé par le dépôt actuel avant toute utilisation.
+
+**Échantillon encore limité** (11 polygones mangrove sur une seule tuile) : voir la mise en garde dans `METHODOLOGY.md` sur la portée préliminaire, non généralisable, des résultats de `core/band_discovery.py` obtenus avec cette vérité terrain.
