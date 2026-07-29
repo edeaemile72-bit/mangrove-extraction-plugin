@@ -1,0 +1,276 @@
+"""Classification binaire mangrove / non-mangrove : seuillage NDVI et Random Forest.
+
+Suite aux résultats de core/band_discovery.py (NDVI reste devant la meilleure
+combinaison découverte et devant NDWI sur la vérité terrain réelle disponible,
+voir METHODOLOGY.md), ce module retient le **seuillage NDVI** comme méthode de
+classification principale — avec une option pour seuiller une autre formule
+d'indice si une session future change cette conclusion — et fournit un Random
+Forest supervisé comme point de comparaison objectif, pour documenter si la
+complexité supplémentaire d'un modèle appris se justifie ou non sur ce jeu de
+données.
+
+Module pur Python (numpy + scikit-learn + rasterio pour les métadonnées),
+aucune dépendance à qgis.core / qgis.gui.
+
+IMPORTANT — même protocole GroupKFold que core/band_discovery.py : toute
+évaluation par validation croisée ici réutilise le même identifiant de
+polygone (`polygon_ids`, voir core/ground_truth.rasterize_polygon_groups()),
+la même graine (RANDOM_STATE importée de core.band_discovery) et le même
+traitement de l'arrière-plan (_expand_background_to_singleton_groups) que
+core/band_discovery.py, pour ne pas réintroduire de fuite de données et pour
+que les scores restent comparables entre modules. Voir METHODOLOGY.md.
+"""
+
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
+from sklearn.model_selection import GroupKFold
+
+from .band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
+from .indices import ndvi
+
+# Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
+# (voir core/preprocessing.stack_bands(bands, order=BAND_ORDER)).
+BAND_ORDER = ("B02", "B03", "B04", "B08")
+
+# Métrique principale de sélection/classement (Kappa de Cohen, cf. CLAUDE.md : robuste
+# aux classes très déséquilibrées, contrairement à l'exactitude brute).
+_METRIC_NAME = "cohen_kappa"
+
+
+class ClassificationError(Exception):
+    """Erreur lors de la classification ou de l'évaluation d'une méthode de classification."""
+
+
+def threshold_classification(index_array, threshold):
+    """Classification binaire par seuillage d'un indice (ex. NDVI).
+
+    Args:
+        index_array: ndarray (indice déjà calculé, ex. sortie de core.indices.ndvi()).
+        threshold: seuil au-delà duquel (inclus) un pixel est classé mangrove.
+
+    Returns:
+        np.ndarray uint8 de même forme que index_array : 1 (mangrove) si
+        index_array >= threshold, 0 (non-mangrove) sinon.
+    """
+    index_array = np.asarray(index_array)
+    return (index_array >= threshold).astype(np.uint8)
+
+
+def _fold_splits(ground_truth_mask, polygon_ids, k_folds, random_state=RANDOM_STATE):
+    """Découpage GroupKFold par polygone, identique en principe à celui de core/band_discovery.py."""
+    mask = np.asarray(ground_truth_mask).ravel().astype(int)
+    groups = _expand_background_to_singleton_groups(np.asarray(polygon_ids).ravel())
+    splitter = GroupKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
+    return mask, groups, list(splitter.split(mask, mask, groups))
+
+
+def _fold_metrics(y_true, y_pred):
+    return {
+        "kappa": float(cohen_kappa_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+    }
+
+
+def find_optimal_threshold(index_array, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101):
+    """Détermine le seuil d'indice optimal par validation croisée GroupKFold par polygone.
+
+    Teste une grille de `n_thresholds` seuils candidats (répartis linéairement sur
+    l'étendue observée de `index_array`) ; pour chacun, calcule le Kappa de Cohen moyen
+    sur les folds de test du même découpage GroupKFold par polygone que
+    core/band_discovery.py (aucun seuil n'est "entraîné" — comme les formules de
+    band_discovery.py, un seuillage n'a pas de paramètre appris à partir des données
+    d'entraînement, seule la moyenne inter-fold est calculée, exactement comme
+    band_discovery._cv_evaluate()).
+
+    Args:
+        index_array: ndarray (indice déjà calculé, ex. NDVI).
+        ground_truth_mask: ndarray binaire, mangrove=1, non-mangrove=0.
+        polygon_ids: ndarray d'identifiants de polygone (voir
+            core/ground_truth.rasterize_polygon_groups()), même forme que index_array.
+        k_folds: nombre de folds de la validation croisée.
+        n_thresholds: taille de la grille de seuils candidats.
+
+    Returns:
+        dict {"best_threshold": float, "score_mean": float, "score_std": float,
+        "metric": "cohen_kappa", "k_folds": int,
+        "curve": [{"threshold", "kappa_mean", "kappa_std", "precision_mean", "recall_mean"}, ...]}
+        — `curve` est triée par seuil croissant, pour traçabilité complète.
+    """
+    index_array = np.asarray(index_array).ravel()
+    mask, _groups, fold_splits = _fold_splits(ground_truth_mask, polygon_ids, k_folds)
+
+    candidate_thresholds = np.linspace(index_array.min(), index_array.max(), n_thresholds)
+
+    curve = []
+    for threshold in candidate_thresholds:
+        predicted = threshold_classification(index_array, threshold)
+
+        kappas, precisions, recalls = [], [], []
+        for _train_idx, test_idx in fold_splits:
+            fold_metrics = _fold_metrics(mask[test_idx], predicted[test_idx])
+            kappas.append(fold_metrics["kappa"])
+            precisions.append(fold_metrics["precision"])
+            recalls.append(fold_metrics["recall"])
+
+        curve.append(
+            {
+                "threshold": float(threshold),
+                "kappa_mean": float(np.mean(kappas)),
+                "kappa_std": float(np.std(kappas)),
+                "precision_mean": float(np.mean(precisions)),
+                "recall_mean": float(np.mean(recalls)),
+            }
+        )
+
+    best = max(curve, key=lambda entry: entry["kappa_mean"])
+
+    return {
+        "best_threshold": best["threshold"],
+        "score_mean": best["kappa_mean"],
+        "score_std": best["kappa_std"],
+        "metric": _METRIC_NAME,
+        "k_folds": k_folds,
+        "curve": curve,
+    }
+
+
+def _build_features(bands):
+    """Construit la matrice de features (bandes brutes + NDVI) à partir du stack 3D BAND_ORDER."""
+    bands = np.asarray(bands)
+    if bands.shape[0] != len(BAND_ORDER):
+        raise ClassificationError(
+            f"bands doit avoir {len(BAND_ORDER)} bandes dans l'ordre {BAND_ORDER} "
+            f"(B02, B03, B04, B08) ; forme reçue : {bands.shape}."
+        )
+
+    b02, b03, b04, b08 = (bands[i].ravel() for i in range(4))
+    ndvi_values = ndvi(bands[3], bands[2]).ravel()
+
+    features = np.column_stack([b02, b03, b04, b08, ndvi_values]).astype(np.float32)
+    feature_names = [*BAND_ORDER, "NDVI"]
+    return features, feature_names
+
+
+def supervised_classification(
+    bands, ground_truth_mask, polygon_ids, method="random_forest", k_folds=5, n_estimators=200
+):
+    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI.
+
+    Même protocole GroupKFold par polygone que core/band_discovery.py, mais avec un
+    modèle réellement entraîné à chaque fold (contrairement au seuillage, sans
+    paramètre appris) : pour chaque fold, le modèle est entraîné sur les pixels
+    d'entraînement puis évalué sur les pixels de test tenus à l'écart.
+
+    `class_weight="balanced"` compense le fort déséquilibre de classes (≈0,8 % de
+    pixels mangrove sur sample_data/subset/, voir METHODOLOGY.md) — sans ce
+    paramètre, un modèle non pénalisé tendrait à ignorer la classe minoritaire.
+
+    Args:
+        bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER (B02, B03, B04, B08) —
+            voir core/preprocessing.stack_bands(bands, order=BAND_ORDER).
+        ground_truth_mask: ndarray binaire (height, width), mangrove=1, non-mangrove=0.
+        polygon_ids: ndarray (height, width) d'identifiants de polygone (voir
+            core/ground_truth.rasterize_polygon_groups()).
+        method: seule la valeur "random_forest" est implémentée pour l'instant.
+        k_folds: nombre de folds de la validation croisée.
+        n_estimators: nombre d'arbres du Random Forest (identique pour les folds et le
+            modèle final).
+
+    Returns:
+        dict {"model": RandomForestClassifier entraîné sur l'ensemble des pixels,
+        "score_mean": float, "score_std": float, "metric": "cohen_kappa", "k_folds": int,
+        "feature_importances": {nom_feature: importance}}.
+
+    Raises:
+        ClassificationError: si `bands` n'a pas la forme attendue (4, height, width).
+        NotImplementedError: si method != "random_forest".
+    """
+    if method != "random_forest":
+        raise NotImplementedError(
+            f"Seule method='random_forest' est implémentée pour l'instant (reçu : '{method}')."
+        )
+
+    features, feature_names = _build_features(bands)
+    mask, _groups, fold_splits = _fold_splits(ground_truth_mask, polygon_ids, k_folds)
+
+    kappas, precisions, recalls = [], [], []
+    for train_idx, test_idx in fold_splits:
+        fold_model = RandomForestClassifier(
+            n_estimators=n_estimators, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1
+        )
+        fold_model.fit(features[train_idx], mask[train_idx])
+        predicted = fold_model.predict(features[test_idx])
+
+        fold_metrics = _fold_metrics(mask[test_idx], predicted)
+        kappas.append(fold_metrics["kappa"])
+        precisions.append(fold_metrics["precision"])
+        recalls.append(fold_metrics["recall"])
+
+    final_model = RandomForestClassifier(
+        n_estimators=n_estimators, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1
+    )
+    final_model.fit(features, mask)
+
+    return {
+        "model": final_model,
+        "score_mean": float(np.mean(kappas)),
+        "score_std": float(np.std(kappas)),
+        "metric": _METRIC_NAME,
+        "k_folds": k_folds,
+        "feature_importances": dict(zip(feature_names, final_model.feature_importances_.astype(float).tolist())),
+    }
+
+
+def compare_classification_methods(
+    bands, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101, n_estimators=200
+):
+    """Compare le seuillage NDVI optimal au Random Forest, sur le même protocole GroupKFold.
+
+    Args:
+        bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER — voir
+            supervised_classification(). Le NDVI utilisé pour le seuillage est
+            recalculé à partir de bands[2] (B04) et bands[3] (B08).
+        ground_truth_mask: ndarray binaire (height, width), mangrove=1, non-mangrove=0.
+        polygon_ids: ndarray (height, width) d'identifiants de polygone.
+        k_folds: nombre de folds de la validation croisée (identique pour les deux méthodes).
+        n_thresholds: taille de la grille de seuils testée par find_optimal_threshold().
+
+    Returns:
+        dict structuré : résultats du seuillage NDVI, du Random Forest, écart de score
+        et méthode la plus performante sur ce jeu de données — pas un simple verdict
+        binaire. La lecture méthodologique de ce résultat (la complexité du Random
+        Forest est-elle justifiée ?) est documentée dans METHODOLOGY.md, pas encodée
+        ici comme un jugement automatique.
+    """
+    bands = np.asarray(bands)
+    ndvi_values = ndvi(bands[3], bands[2])
+
+    threshold_result = find_optimal_threshold(
+        ndvi_values, ground_truth_mask, polygon_ids, k_folds=k_folds, n_thresholds=n_thresholds
+    )
+    rf_result = supervised_classification(
+        bands, ground_truth_mask, polygon_ids, k_folds=k_folds, n_estimators=n_estimators
+    )
+
+    score_diff = rf_result["score_mean"] - threshold_result["score_mean"]
+
+    return {
+        "metric": _METRIC_NAME,
+        "k_folds": k_folds,
+        "threshold_method": {
+            "name": "ndvi_threshold",
+            "best_threshold": threshold_result["best_threshold"],
+            "score_mean": threshold_result["score_mean"],
+            "score_std": threshold_result["score_std"],
+        },
+        "random_forest_method": {
+            "name": "random_forest",
+            "score_mean": rf_result["score_mean"],
+            "score_std": rf_result["score_std"],
+            "feature_importances": rf_result["feature_importances"],
+        },
+        "score_diff_rf_minus_threshold": float(score_diff),
+        "random_forest_beats_threshold": bool(score_diff > 0),
+    }

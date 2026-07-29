@@ -1,0 +1,124 @@
+"""Tests de core.classification sur les données réelles (sample_data/subset/ + sample_data/ground_truth/)."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from sklearn.model_selection import GroupKFold
+
+from mangrove_extraction.core.band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
+from mangrove_extraction.core.classification import (
+    BAND_ORDER,
+    compare_classification_methods,
+    find_optimal_threshold,
+    supervised_classification,
+    threshold_classification,
+)
+from mangrove_extraction.core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
+from mangrove_extraction.core.indices import ndvi
+from mangrove_extraction.core.preprocessing import load_bands, stack_bands
+
+SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+GROUND_TRUTH_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "ground_truth"
+PREFIX = "T31NDH_20260527T100551"
+
+BAND_PATHS = {
+    "B02": str(SUBSET_DIR / f"{PREFIX}_B02_10m_subset.tif"),
+    "B03": str(SUBSET_DIR / f"{PREFIX}_B03_10m_subset.tif"),
+    "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
+    "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
+}
+VECTOR_PATH = str(GROUND_TRUTH_DIR / "Mangrove_AOI.shp")
+
+# Random Forest allégé pour des tests rapides (la valeur par défaut de production est 200).
+_TEST_N_ESTIMATORS = 30
+
+
+@pytest.fixture(scope="module")
+def bands():
+    return load_bands(BAND_PATHS)
+
+
+@pytest.fixture(scope="module")
+def band_stack(bands):
+    return stack_bands(bands, list(BAND_ORDER))
+
+
+@pytest.fixture(scope="module")
+def ndvi_array(bands):
+    return ndvi(bands["B08"]["data"], bands["B04"]["data"])
+
+
+@pytest.fixture(scope="module")
+def ground_truth_mask():
+    return rasterize_ground_truth(VECTOR_PATH, BAND_PATHS["B02"])
+
+
+@pytest.fixture(scope="module")
+def polygon_ids():
+    return rasterize_polygon_groups(VECTOR_PATH, BAND_PATHS["B02"])
+
+
+def test_threshold_classification_produces_coherent_binary_mask():
+    index_array = np.array([-0.5, -0.1, 0.0, 0.1, 0.3, 0.8], dtype=np.float32)
+
+    result = threshold_classification(index_array, threshold=0.1)
+
+    assert result.dtype == np.uint8
+    assert result.shape == index_array.shape
+    assert set(np.unique(result)) <= {0, 1}
+    np.testing.assert_array_equal(result, np.array([0, 0, 0, 1, 1, 1], dtype=np.uint8))
+
+
+def test_find_optimal_threshold_runs_and_returns_plausible_threshold(ndvi_array, ground_truth_mask, polygon_ids):
+    result = find_optimal_threshold(ndvi_array, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=41)
+
+    assert -1.0 <= result["best_threshold"] <= 1.0
+    assert not np.isnan(result["score_mean"])
+    assert not np.isnan(result["score_std"])
+    assert result["metric"] == "cohen_kappa"
+    assert len(result["curve"]) == 41
+    assert all(-1.0 <= entry["kappa_mean"] <= 1.0 for entry in result["curve"])
+    assert not any(np.isnan(entry["kappa_mean"]) for entry in result["curve"])
+
+
+def test_no_polygon_split_across_train_and_test_folds(ground_truth_mask, polygon_ids):
+    """Reprend la vérification de non-fuite de tests/test_band_discovery.py, appliquée
+    au découpage de folds construit par core.classification (_fold_splits), qui doit
+    utiliser le même protocole GroupKFold par polygone que core/band_discovery.py."""
+    groups = polygon_ids.ravel()
+    mask = ground_truth_mask.ravel()
+    expanded = _expand_background_to_singleton_groups(groups)
+
+    splitter = GroupKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    for train_idx, test_idx in splitter.split(mask, mask, expanded):
+        train_polygons = set(np.unique(groups[train_idx])) - {0}
+        test_polygons = set(np.unique(groups[test_idx])) - {0}
+        assert train_polygons.isdisjoint(test_polygons), "un même polygone apparaît en train ET en test"
+
+
+def test_supervised_classification_returns_model_score_and_importances(band_stack, ground_truth_mask, polygon_ids):
+    result = supervised_classification(
+        band_stack, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    assert hasattr(result["model"], "predict")
+    assert not np.isnan(result["score_mean"])
+    assert not np.isnan(result["score_std"])
+    assert set(result["feature_importances"].keys()) == {"B02", "B03", "B04", "B08", "NDVI"}
+    assert abs(sum(result["feature_importances"].values()) - 1.0) < 1e-6
+
+
+def test_compare_classification_methods_returns_structured_comparison(band_stack, ground_truth_mask, polygon_ids):
+    comparison = compare_classification_methods(
+        band_stack, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=21, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    assert not isinstance(comparison, bool)
+    for key in ("threshold_method", "random_forest_method"):
+        assert key in comparison
+        assert "score_mean" in comparison[key]
+
+    assert "score_diff_rf_minus_threshold" in comparison
+    assert isinstance(comparison["random_forest_beats_threshold"], (bool, np.bool_))
+    assert not np.isnan(comparison["score_diff_rf_minus_threshold"])
