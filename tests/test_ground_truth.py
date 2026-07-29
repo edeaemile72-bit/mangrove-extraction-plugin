@@ -6,7 +6,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mangrove_extraction.core.ground_truth import GroundTruthError, rasterize_ground_truth
+from mangrove_extraction.core.ground_truth import (
+    GroundTruthError,
+    rasterize_ground_truth,
+    rasterize_polygon_groups,
+)
 from mangrove_extraction.core.preprocessing import load_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
@@ -63,3 +67,17 @@ def test_rasterize_ground_truth_missing_class_field_raises(tmp_path):
 
     with pytest.raises(GroundTruthError):
         rasterize_ground_truth(str(geojson_path), REFERENCE_RASTER)
+
+
+def test_rasterize_polygon_groups_matches_band_shape_and_polygon_count():
+    bands = load_bands({"B02": REFERENCE_RASTER})
+    groups = rasterize_polygon_groups(VECTOR_PATH, REFERENCE_RASTER)
+
+    assert groups.shape == bands["B02"]["data"].shape
+    assert groups.dtype == np.int32
+
+    unique_groups = set(np.unique(groups)) - {0}
+    # 131 polygones dans Mangrove_AOI.shp (70 non-mangrove + 61 mangrove) : au plus
+    # 131 identifiants de groupe distincts (certains polygones, très petits ou hors
+    # de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
+    assert 0 < len(unique_groups) <= 131

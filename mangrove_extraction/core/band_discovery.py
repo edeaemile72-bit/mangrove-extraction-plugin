@@ -16,13 +16,21 @@ digitalisé manuellement n'est disponible, tout résultat produit avec un masque
 synthétique (voir tests/test_band_discovery.py) est PROVISOIRE et ne doit servir
 qu'à valider le fonctionnement mécanique du module — pas à tirer une conclusion
 scientifique sur la meilleure combinaison de bandes. Voir METHODOLOGY.md.
+
+IMPORTANT — découpage des folds par polygone : si `groups` (identifiants de polygone,
+voir core/ground_truth.rasterize_polygon_groups()) est fourni, la validation croisée
+utilise GroupKFold pour garantir que tous les pixels d'un même polygone restent dans
+le même fold (sinon des pixels voisins fortement autocorrélés se retrouveraient à la
+fois en entraînement et en test, surestimant le score). Sans `groups`, la CV reste
+StratifiedKFold au pixel — à réserver aux masques synthétiques/tests mécaniques,
+jamais à une vraie vérité terrain polygonale. Voir METHODOLOGY.md.
 """
 
 import itertools
 
 import numpy as np
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import GroupKFold, StratifiedKFold
 
 from .indices import ndvi, ndwi
 
@@ -153,22 +161,55 @@ def evaluate_formula(formula_result, ground_truth_mask):
     }
 
 
-def _cv_evaluate(formula_result, ground_truth_mask, k_folds, random_state=RANDOM_STATE):
-    """Évalue une formule (déjà calculée) par validation croisée k-fold stratifiée sur les pixels de vérité terrain.
+def _expand_background_to_singleton_groups(groups):
+    """Donne un identifiant de groupe unique à chaque pixel hors polygone (groups == 0).
+
+    rasterize_polygon_groups() renvoie 0 pour tout pixel hors de tout polygone
+    digitalisé (arrière-plan). Sans ce traitement, GroupKFold traiterait la totalité
+    de cet arrière-plan comme un seul groupe géant (bloc entier assigné à un unique
+    fold), alors que la contrainte de regroupement ne doit s'appliquer qu'aux pixels
+    d'un même polygone. Chaque pixel d'arrière-plan devient donc son propre groupe
+    singleton, ce qui laisse GroupKFold le répartir librement entre folds, comme le
+    ferait un k-fold au pixel — la contrainte de groupe ne joue que là où elle a un
+    sens (à l'intérieur d'un polygone).
+    """
+    groups = np.asarray(groups).ravel().copy()
+    background = groups == 0
+    n_background = int(background.sum())
+    if n_background:
+        next_id = int(groups.max()) + 1
+        groups[background] = np.arange(next_id, next_id + n_background)
+    return groups
+
+
+def _cv_evaluate(formula_result, ground_truth_mask, k_folds, groups=None, random_state=RANDOM_STATE):
+    """Évalue une formule (déjà calculée) par validation croisée k-fold sur les pixels de vérité terrain.
 
     Chaque fold fournit une estimation du pouvoir discriminant sur un sous-ensemble
     de pixels tenu à l'écart des autres folds ; la moyenne et l'écart-type inter-fold
     donnent une mesure plus robuste (et moins sujette au surapprentissage sur un jeu de
     vérité terrain unique) qu'un score unique calculé sur l'ensemble des pixels.
+
+    Si `groups` est fourni (identifiants de polygone, voir
+    core/ground_truth.rasterize_polygon_groups()), utilise GroupKFold : tous les pixels
+    d'un même polygone restent dans le même fold, ce qui évite qu'une même zone
+    spatialement autocorrélée soit à la fois en entraînement et en test. Sans `groups`,
+    utilise StratifiedKFold au pixel (à réserver aux masques synthétiques de test).
     """
     formula_result = np.asarray(formula_result).ravel()
     mask = np.asarray(ground_truth_mask).ravel().astype(int)
 
-    splitter = StratifiedKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
+    if groups is not None:
+        groups = _expand_background_to_singleton_groups(groups)
+        splitter = GroupKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
+        splits = splitter.split(formula_result, mask, groups)
+    else:
+        splitter = StratifiedKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
+        splits = splitter.split(formula_result, mask)
 
     bhattacharyya_scores = []
     auc_scores = []
-    for _, test_idx in splitter.split(formula_result, mask):
+    for _, test_idx in splits:
         fold_metrics = evaluate_formula(formula_result[test_idx], mask[test_idx])
         bhattacharyya_scores.append(fold_metrics["bhattacharyya"])
         auc_scores.append(fold_metrics["auc"])
@@ -181,7 +222,7 @@ def _cv_evaluate(formula_result, ground_truth_mask, k_folds, random_state=RANDOM
     }
 
 
-def find_best_combination(bands, ground_truth_mask, k_folds=5):
+def find_best_combination(bands, ground_truth_mask, k_folds=5, groups=None):
     """Teste toutes les formules candidates par validation croisée et retourne la plus discriminante.
 
     Args:
@@ -191,10 +232,15 @@ def find_best_combination(bands, ground_truth_mask, k_folds=5):
             et METHODOLOGY.md) : le résultat n'a de valeur que mécanique/technique,
             pas scientifique, jusqu'à l'utilisation d'une vraie vérité terrain.
         k_folds: nombre de folds de la validation croisée.
+        groups: identifiants de polygone (même forme que ground_truth_mask, voir
+            core/ground_truth.rasterize_polygon_groups()), optionnel. Si fourni,
+            la CV est un GroupKFold par polygone (recommandé pour toute vraie vérité
+            terrain polygonale) ; sinon, StratifiedKFold au pixel.
 
     Returns:
         dict {"best": {...}, "ranking": [...] (trié par score_mean décroissant),
-        "k_folds": int, "n_candidates": int, "metric": "bhattacharyya"}.
+        "k_folds": int, "n_candidates": int, "metric": "bhattacharyya",
+        "grouping": "polygon" ou "pixel"}.
 
     Raises:
         BandDiscoveryError: si aucune formule candidate n'est disponible.
@@ -209,7 +255,7 @@ def find_best_combination(bands, ground_truth_mask, k_folds=5):
     ranking = []
     for formula in candidates:
         formula_result = _compute_formula(formula, bands)
-        cv_result = _cv_evaluate(formula_result, ground_truth_mask, k_folds)
+        cv_result = _cv_evaluate(formula_result, ground_truth_mask, k_folds, groups=groups)
         ranking.append({**formula, **cv_result})
 
     ranking.sort(key=lambda entry: entry["score_mean"], reverse=True)
@@ -220,10 +266,11 @@ def find_best_combination(bands, ground_truth_mask, k_folds=5):
         "k_folds": k_folds,
         "n_candidates": len(candidates),
         "metric": "bhattacharyya",
+        "grouping": "polygon" if groups is not None else "pixel",
     }
 
 
-def compare_to_baseline(best_result, bands, ground_truth_mask):
+def compare_to_baseline(best_result, bands, ground_truth_mask, groups=None):
     """Compare la meilleure combinaison découverte au NDVI et au NDWI (core/indices.py), même protocole de CV.
 
     Utilise le même k_folds (et la même graine RANDOM_STATE, donc les mêmes folds)
@@ -233,6 +280,9 @@ def compare_to_baseline(best_result, bands, ground_truth_mask):
         best_result: sortie de find_best_combination().
         bands: dict {nom_bande: ndarray} ou {nom_bande: {"data": ndarray, ...}}.
         ground_truth_mask: ndarray binaire, mangrove=1, non-mangrove=0.
+        groups: DOIT être le même argument `groups` que celui passé à
+            find_best_combination() pour que la comparaison reste appariée
+            (mêmes folds des deux côtés).
 
     Returns:
         dict structuré : scores (moyenne/écart-type) de la meilleure combinaison,
@@ -244,8 +294,8 @@ def compare_to_baseline(best_result, bands, ground_truth_mask):
     ndvi_values = ndvi(_band_array(bands, "B08"), _band_array(bands, "B04"))
     ndwi_values = ndwi(_band_array(bands, "B03"), _band_array(bands, "B08"))
 
-    ndvi_cv = _cv_evaluate(ndvi_values, ground_truth_mask, k_folds)
-    ndwi_cv = _cv_evaluate(ndwi_values, ground_truth_mask, k_folds)
+    ndvi_cv = _cv_evaluate(ndvi_values, ground_truth_mask, k_folds, groups=groups)
+    ndwi_cv = _cv_evaluate(ndwi_values, ground_truth_mask, k_folds, groups=groups)
 
     best = best_result["best"]
     best_score = best["score_mean"]
@@ -253,6 +303,7 @@ def compare_to_baseline(best_result, bands, ground_truth_mask):
     return {
         "metric": best_result["metric"],
         "k_folds": k_folds,
+        "grouping": "polygon" if groups is not None else "pixel",
         "best_combination": {
             "name": best["name"],
             "band_x": best["band_x"],

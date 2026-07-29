@@ -1,14 +1,17 @@
 """Tests de core.band_discovery sur le sous-extrait réel de sample_data/subset/.
 
-ATTENTION — vérité terrain SYNTHÉTIQUE ET PROVISOIRE : aucun polygone de mangrove
-digitalisé manuellement n'est encore disponible pour sample_data/subset/ (voir
-sample_data/README.md et METHODOLOGY.md). Le masque `_synthetic_ground_truth_mask()`
-ci-dessous est un heuristique basé sur un seuil NDVI/NDWI + une contrainte spatiale
-simple (proximité immédiate de l'eau), utilisé uniquement pour valider que le module
-fonctionne mécaniquement (pas d'erreur, pas de NaN, structure de sortie correcte).
-Il ne doit PAS être utilisé pour tirer une conclusion scientifique sur la meilleure
-combinaison de bandes : ce module devra être ré-exécuté avec une vraie vérité terrain
-avant toute conclusion.
+Deux familles de tests :
+
+1. Tests "mécaniques" avec un masque de vérité terrain SYNTHÉTIQUE (voir
+   `_synthetic_ground_truth_mask()`) : servent uniquement à valider que le module
+   fonctionne (pas d'erreur, pas de NaN, structure de sortie correcte), pas à tirer
+   une conclusion scientifique. Conservés pour la couverture des cas génériques
+   (génération des candidats, erreur si aucun candidat, etc.).
+
+2. Tests avec la VRAIE vérité terrain digitalisée (sample_data/ground_truth/,
+   rasterisée via core.ground_truth) et le découpage k-fold PAR POLYGONE
+   (GroupKFold, voir core/band_discovery._cv_evaluate) : ce sont ces tests qui
+   valident le protocole utilisé pour les résultats cités dans METHODOLOGY.md.
 """
 
 from pathlib import Path
@@ -17,15 +20,19 @@ import numpy as np
 import pytest
 
 from mangrove_extraction.core.band_discovery import (
+    RANDOM_STATE,
     BandDiscoveryError,
+    _expand_background_to_singleton_groups,
     compare_to_baseline,
     find_best_combination,
     generate_candidate_formulas,
 )
+from mangrove_extraction.core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
 from mangrove_extraction.core.indices import ndvi, ndwi
 from mangrove_extraction.core.preprocessing import load_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+GROUND_TRUTH_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "ground_truth"
 PREFIX = "T31NDH_20260527T100551"
 
 BAND_PATHS = {
@@ -34,6 +41,7 @@ BAND_PATHS = {
     "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
     "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
 }
+VECTOR_PATH = str(GROUND_TRUTH_DIR / "Mangrove_AOI.shp")
 
 
 def _synthetic_ground_truth_mask(bands):
@@ -125,3 +133,54 @@ def test_find_best_combination_raises_when_no_candidates_available():
 
     with pytest.raises(BandDiscoveryError):
         find_best_combination(single_band, np.zeros((1, 1), dtype=np.uint8))
+
+
+# --- Tests avec la vraie vérité terrain et le découpage par polygone (GroupKFold) ---
+
+
+@pytest.fixture(scope="module")
+def real_ground_truth_mask():
+    return rasterize_ground_truth(VECTOR_PATH, BAND_PATHS["B02"])
+
+
+@pytest.fixture(scope="module")
+def real_ground_truth_groups():
+    return rasterize_polygon_groups(VECTOR_PATH, BAND_PATHS["B02"])
+
+
+def test_group_kfold_never_splits_a_polygon_across_train_and_test(real_ground_truth_groups):
+    """Vérifie la propriété centrale de la correction : aucun polygone ne doit se
+    retrouver à la fois dans le train et le test d'un même fold."""
+    from sklearn.model_selection import GroupKFold
+
+    groups = real_ground_truth_groups.ravel()
+    expanded = _expand_background_to_singleton_groups(groups)
+
+    splitter = GroupKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    for train_idx, test_idx in splitter.split(np.zeros_like(expanded), groups=expanded):
+        train_polygons = set(np.unique(groups[train_idx])) - {0}
+        test_polygons = set(np.unique(groups[test_idx])) - {0}
+        assert train_polygons.isdisjoint(test_polygons), "un même polygone apparaît en train ET en test"
+
+
+def test_find_best_combination_with_real_ground_truth_and_polygon_groups(
+    bands, real_ground_truth_mask, real_ground_truth_groups
+):
+    result = find_best_combination(bands, real_ground_truth_mask, k_folds=5, groups=real_ground_truth_groups)
+
+    assert result["grouping"] == "polygon"
+    scores = [entry["score_mean"] for entry in result["ranking"]]
+    assert scores == sorted(scores, reverse=True)
+    assert not any(np.isnan(s) for s in scores)
+    assert not any(np.isnan(entry["auc_mean"]) for entry in result["ranking"])
+
+
+def test_compare_to_baseline_with_real_ground_truth_and_polygon_groups(
+    bands, real_ground_truth_mask, real_ground_truth_groups
+):
+    best_result = find_best_combination(bands, real_ground_truth_mask, k_folds=5, groups=real_ground_truth_groups)
+    comparison = compare_to_baseline(best_result, bands, real_ground_truth_mask, groups=real_ground_truth_groups)
+
+    assert comparison["grouping"] == "polygon"
+    assert not np.isnan(comparison["improvement_over_ndvi"])
+    assert not np.isnan(comparison["improvement_over_ndwi"])
