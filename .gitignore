@@ -1,0 +1,14 @@
+# Tuile Sentinel-2 complète (source brute, ~250 Mo) : trop volumineuse pour être versionnée.
+# Seul le sous-extrait de test (sample_data/subset/) est suivi par git.
+sample_data/R10m/*.jp2
+sample_data/R20m/*.jp2
+sample_data/**/*.aux.xml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# QGIS
+*.qgz~
+*.qgs~
