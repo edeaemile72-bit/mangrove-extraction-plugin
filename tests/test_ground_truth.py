@@ -77,7 +77,8 @@ def test_rasterize_polygon_groups_matches_band_shape_and_polygon_count():
     assert groups.dtype == np.int32
 
     unique_groups = set(np.unique(groups)) - {0}
-    # 131 polygones dans Mangrove_AOI.shp (70 non-mangrove + 61 mangrove) : au plus
-    # 131 identifiants de groupe distincts (certains polygones, très petits ou hors
-    # de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
-    assert 0 < len(unique_groups) <= 131
+    # 152 polygones dans Mangrove_AOI.shp (91 non-mangrove + 61 mangrove, après
+    # enrichissement ciblé sur les classes confondantes — voir METHODOLOGY.md) : au
+    # plus 152 identifiants de groupe distincts (certains polygones, très petits ou
+    # hors de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
+    assert 0 < len(unique_groups) <= 152

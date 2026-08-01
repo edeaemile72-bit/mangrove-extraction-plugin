@@ -34,8 +34,8 @@ PIXEL_AREA_M2 = 100.0
 
 # Nombre minimal de pixels connectés (8-connexité) pour qu'un objet mangrove soit
 # conservé par remove_small_objects(). Choix justifié empiriquement, pas arbitraire :
-# sur sample_data/ground_truth/Mangrove_AOI.shp (131 polygones réels), les polygones
-# mangrove rasterisés vont de 2 à 56 px (médiane 14 px, 5 polygones de seulement
+# sur sample_data/ground_truth/Mangrove_AOI.shp, les 61 polygones mangrove réels
+# rasterisés vont de 2 à 56 px (médiane 14 px, 5 polygones de seulement
 # 2 px) — les franges de mangrove peuvent donc être réellement très étroites sur ce
 # site. Fixer min_size_px trop haut supprimerait des taches réelles attestées par la
 # vérité terrain. DEFAULT_MIN_SIZE_PX = 2 px (= 200 m²) ne supprime donc que les
