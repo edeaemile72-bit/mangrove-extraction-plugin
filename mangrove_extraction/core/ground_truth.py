@@ -197,6 +197,52 @@ def _detect_id_field(fields):
     return None
 
 
+def rasterize_zone_geometries(geometries, zone_ids, geotransform, shape):
+    """Rasterise directement des géométries déjà en mémoire, avec des identifiants fournis par l'appelant.
+
+    Complète rasterize_error_zones() pour les cas où les zones ne proviennent pas
+    (encore) d'un fichier vectoriel sur disque — ex. des points bufferisés en cercles
+    avec shapely.geometry.Point.buffer() — ou lorsque l'identifiant de zone voulu n'est
+    pas la numérotation séquentielle 1..N par ordre de fichier de rasterize_error_zones()
+    mais un identifiant déjà porteur de sens à réutiliser tel quel (ex. un cluster_id
+    existant, pour pouvoir croiser plus tard le résultat avec sa source).
+
+    Args:
+        geometries: liste de géométries, une par zone — shapely (avec __geo_interface__)
+            ou GeoJSON-like (dict), tout ce qu'accepte rasterio.features.rasterize.
+        zone_ids: liste d'identifiants entiers non nuls, même longueur et même ordre que
+            geometries (0 est réservé à "hors de toute zone", ne pas le réutiliser).
+        geotransform: affine.Affine décrivant la grille cible.
+        shape: tuple (height, width) de la grille cible.
+
+    Returns:
+        np.ndarray int32 de forme `shape` : zone_ids fournis là où une géométrie
+        recouvre le pixel (en cas de chevauchement, la dernière géométrie de la liste
+        gagne — comportement standard de rasterio.features.rasterize), 0 ailleurs.
+
+    Raises:
+        GroundTruthError: geometries et zone_ids de longueurs différentes, ou 0 utilisé
+            comme identifiant de zone.
+    """
+    if len(geometries) != len(zone_ids):
+        raise GroundTruthError(
+            f"geometries ({len(geometries)}) et zone_ids ({len(zone_ids)}) doivent avoir la même longueur."
+        )
+    if any(zone_id == 0 for zone_id in zone_ids):
+        raise GroundTruthError("0 est réservé à 'hors de toute zone' : ne pas l'utiliser comme identifiant de zone.")
+
+    shapes = list(zip(geometries, zone_ids))
+
+    return rasterize(
+        shapes=shapes,
+        out_shape=shape,
+        transform=geotransform,
+        fill=0,
+        dtype="int32",
+        all_touched=False,
+    )
+
+
 def rasterize_error_zones(vector_path, geotransform, shape):
     """Rasterise des polygones de zones d'erreur dessinées librement, un identifiant entier par polygone.
 
@@ -237,16 +283,9 @@ def rasterize_error_zones(vector_path, geotransform, shape):
     meta, geometry_wkb, field_data = _read_vector_geometries(vector_path)
     fields = list(meta["fields"])
 
-    shapes = list(zip(_to_geojson_geometries(geometry_wkb), range(1, len(geometry_wkb) + 1)))
-
-    zone_ids = rasterize(
-        shapes=shapes,
-        out_shape=shape,
-        transform=geotransform,
-        fill=0,
-        dtype="int32",
-        all_touched=False,
-    )
+    geometries = _to_geojson_geometries(geometry_wkb)
+    sequential_ids = list(range(1, len(geometry_wkb) + 1))
+    zone_ids = rasterize_zone_geometries(geometries, sequential_ids, geotransform, shape)
 
     id_field = _detect_id_field(fields)
     if id_field is None:

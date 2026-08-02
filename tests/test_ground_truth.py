@@ -8,11 +8,14 @@ import pytest
 from affine import Affine
 from pyogrio.raw import read as read_vector
 
+from shapely.geometry import Point
+
 from mangrove_extraction.core.ground_truth import (
     GroundTruthError,
     rasterize_error_zones,
     rasterize_ground_truth,
     rasterize_polygon_groups,
+    rasterize_zone_geometries,
 )
 from mangrove_extraction.core.preprocessing import load_bands
 
@@ -169,3 +172,31 @@ def test_rasterize_error_zones_returns_none_when_no_id_field(tmp_path):
 
     assert id_to_attribute is None
     assert int(zone_ids.max()) == 1
+
+
+def test_rasterize_zone_geometries_with_shapely_points_and_custom_ids():
+    # Points bufferisés (rayon 0.4, largement sous la taille d'un pixel de 1 unité) au
+    # centre des mêmes pixels que le test ci-dessus, mais avec des identifiants non
+    # séquentiels (mimant un cluster_id existant, ex. issu d'un clustering antérieur).
+    geometries = [Point(0.5, 3.5).buffer(0.4), Point(1.5, 2.5).buffer(0.4), Point(3.5, 0.5).buffer(0.4)]
+    zone_ids_in = [42, 7, 100]
+
+    zone_ids = rasterize_zone_geometries(geometries, zone_ids_in, Affine(1, 0, 0, 0, -1, 4), (4, 4))
+
+    expected = np.zeros((4, 4), dtype=np.int32)
+    expected[0, 0] = 42
+    expected[1, 1] = 7
+    expected[3, 3] = 100
+    np.testing.assert_array_equal(zone_ids, expected)
+
+
+def test_rasterize_zone_geometries_rejects_mismatched_lengths():
+    geometries = [Point(0.5, 3.5).buffer(0.4)]
+    with pytest.raises(GroundTruthError):
+        rasterize_zone_geometries(geometries, [1, 2], Affine(1, 0, 0, 0, -1, 4), (4, 4))
+
+
+def test_rasterize_zone_geometries_rejects_zero_as_zone_id():
+    geometries = [Point(0.5, 3.5).buffer(0.4)]
+    with pytest.raises(GroundTruthError):
+        rasterize_zone_geometries(geometries, [0], Affine(1, 0, 0, 0, -1, 4), (4, 4))
