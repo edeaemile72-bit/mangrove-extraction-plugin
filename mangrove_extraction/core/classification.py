@@ -27,7 +27,7 @@ from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
 from sklearn.model_selection import GroupKFold
 
 from .band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
-from .indices import ndvi
+from .indices import ndvi, ndwi
 
 # Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
 # (voir core/preprocessing.stack_bands(bands, order=BAND_ORDER)).
@@ -137,7 +137,17 @@ def find_optimal_threshold(index_array, ground_truth_mask, polygon_ids, k_folds=
 
 
 def _build_features(bands):
-    """Construit la matrice de features (bandes brutes + NDVI) à partir du stack 3D BAND_ORDER."""
+    """Construit la matrice de features (bandes brutes + NDVI + NDWI) à partir du stack 3D BAND_ORDER.
+
+    NDWI ajouté aux features par défaut suite à un test comparatif (voir METHODOLOGY.md,
+    section "Ajout de NDWI comme feature") : gain net et mesuré sur la vérité terrain
+    disponible (Kappa global 0,4028 → 0,4236 ; Kappa moyen sur les zones de
+    sur-classification ciblées 0,035 → 0,071 ; 3 zones corrigées, aucune régression) et
+    confirmé réellement exploité par le Random Forest (2ᵉ feature la plus importante du
+    modèle, derrière NDVI). Gain net mais partiel : 79 zones sur 85 restent mal classées
+    malgré cet ajout — NDWI n'est pas une solution complète à la confusion spectrale
+    mangrove / cocoteraie / fourré littoral marécageux, seulement une amélioration mesurée.
+    """
     bands = np.asarray(bands)
     if bands.shape[0] != len(BAND_ORDER):
         raise ClassificationError(
@@ -147,16 +157,17 @@ def _build_features(bands):
 
     b02, b03, b04, b08 = (bands[i].ravel() for i in range(4))
     ndvi_values = ndvi(bands[3], bands[2]).ravel()
+    ndwi_values = ndwi(bands[1], bands[3]).ravel()
 
-    features = np.column_stack([b02, b03, b04, b08, ndvi_values]).astype(np.float32)
-    feature_names = [*BAND_ORDER, "NDVI"]
+    features = np.column_stack([b02, b03, b04, b08, ndvi_values, ndwi_values]).astype(np.float32)
+    feature_names = [*BAND_ORDER, "NDVI", "NDWI"]
     return features, feature_names
 
 
 def supervised_classification(
     bands, ground_truth_mask, polygon_ids, method="random_forest", k_folds=5, n_estimators=200
 ):
-    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI.
+    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI.
 
     Même protocole GroupKFold par polygone que core/band_discovery.py, mais avec un
     modèle réellement entraîné à chaque fold (contrairement au seuillage, sans

@@ -87,3 +87,26 @@ Importance des features du Random Forest (modèle final, entraîné sur l'ensemb
 | Après `postprocess_pipeline()` complet | 89 | 11,800 ha |
 
 Le nettoyage retire 62 polygones parasites (essentiellement les objets de 1 px). La surface totale augmente très légèrement (+0,17 ha, +1,5 %) malgré le retrait de polygones : `fill_holes()` et la fermeture morphologique comblent quelques petites discontinuités internes plus qu'ils n'en retirent — cohérent avec les tests de non-régression (`fill_holes()` ne peut par construction que faire croître ou laisser inchangée la surface). Export GeoPackage validé (`sample_data/output_test.gpkg`, relu avec succès, CRS EPSG:32631, 89 entités) pour vérification visuelle dans QGIS.
+
+### Diagnostic de sur-classification et ajout de NDWI comme feature (core/classification.py)
+
+**Problème observé — vérification visuelle du résultat post-traité (`sample_data/output_test.gpkg`).** Le Random Forest sur-classait visiblement la mangrove. Diagnostic quantitatif (prédictions hors-échantillon, GroupKFold) : précision mangrove = 0,374 seulement (844 faux positifs pour 504 vrais positifs), soit près de deux tiers des pixels prédits « mangrove » à tort.
+
+**Cause structurelle identifiée : `class_weight="balanced"`.** Comparaison par ablation sur le même protocole : `balanced` triple quasiment les faux positifs par rapport à `class_weight=None` (265 → 844) en échange d'un Kappa et d'un rappel bien meilleurs (0,246 → 0,408 ; rappel 0,177 → 0,462) — compromis rappel/précision attendu du rééquilibrage de classes, conservé tel quel car le gain de Kappa/rappel l'emporte sur la perte de précision pour l'objectif du plugin (cartographie d'étendue, où manquer de la vraie mangrove est jugé plus coûteux qu'un excès ponctuel de faux positifs).
+
+**Localisation des zones de confusion.** Une couche-guide de 85 clusters de faux positifs à haute confiance (probabilité prédite ≥ 0,8, donc probablement une confusion spectrale systématique plutôt que du bruit de bord) a été générée et utilisée pour cibler la digitalisation de nouveaux polygones non-mangrove (cocoteraie, fourré littoral à tendance marécageuse). Un premier enrichissement (21 polygones) n'a quasiment rien amélioré (précision 0,374 → 0,380) car aucun des pixels flagués ne tombait dans les nouveaux polygones — la digitalisation n'avait pas couvert les zones critiques. Une comparaison de `class_weight` (`balanced`, `{0:1,1:3}`, `{0:1,1:5}`) sur ces 85 zones a ensuite montré qu'aucun ajustement de poids de classe ne corrige ces zones spécifiques (58 à 61 zones sur 85 restent à Kappa exactement 0 quelle que soit la configuration) — signe que le problème n'est pas un simple déséquilibre global mais une ambiguïté spectrale localisée que `class_weight` seul ne peut pas résoudre.
+
+**Test : ajout de NDWI comme feature supplémentaire.** Hypothèse testée : NDWI (déjà calculé par `core/indices.py`, mais qui n'avait pas dépassé NDVI comme indice autonome dans `core/band_discovery.py`) pourrait apporter un signal complémentaire une fois combiné aux autres bandes dans un modèle multivarié, même sans être meilleur seul. Comparaison sur le même protocole GroupKFold (`class_weight="balanced"` inchangé, `RANDOM_STATE=42`) :
+
+| | Sans NDWI (5 features) | Avec NDWI (6 features) |
+|---|---|---|
+| Kappa global (hors-échantillon) | 0,4028 | **0,4236** |
+| Précision mangrove | 0,369 | 0,388 |
+| Rappel mangrove | 0,457 | 0,480 |
+| Kappa moyen sur les 85 zones de sur-classification | 0,035 | **0,071** |
+| Zones à Kappa = 0 | 82 / 85 | 79 / 85 |
+| Zones corrigées / dégradées | — | 3 corrigées, 0 dégradée |
+
+Importance des features du modèle final (Random Forest, 200 arbres) : NDVI 0,303 (1ʳᵉ), **NDWI 0,233 (2ᵉ, devant B04)**, B04 0,163, B03 0,121, B02 0,118, B08 0,063 — NDWI est réellement exploité par le modèle (pas une variable ignorée), et prend surtout de l'importance à B08 (dont elle dérive en partie) et à B04.
+
+**Décision : NDWI intégré par défaut dans `supervised_classification()` (features = B02, B03, B04, B08, NDVI, NDWI).** Gain net et mesuré (+0,021 Kappa global, Kappa moyen sur zones ciblées quasiment doublé), aucune régression observée sur aucune zone. **Limite explicite : ce n'est pas une solution au problème de sur-classification.** 79 des 85 zones spécifiquement identifiées comme sur-classées restent mal classées (Kappa = 0) malgré l'ajout de NDWI — la confusion spectrale mangrove / cocoteraie / fourré littoral marécageux à ces emplacements précis nécessitera soit davantage de vérité terrain digitalisée exactement sur ces zones, soit une approche différente (features supplémentaires de texture, seuil de décision par zone, etc.), pistes non explorées à ce stade.
