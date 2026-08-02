@@ -5,9 +5,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from affine import Affine
 
 from mangrove_extraction.core.ground_truth import (
     GroundTruthError,
+    rasterize_error_zones,
     rasterize_ground_truth,
     rasterize_polygon_groups,
 )
@@ -82,3 +84,82 @@ def test_rasterize_polygon_groups_matches_band_shape_and_polygon_count():
     # plus 152 identifiants de groupe distincts (certains polygones, très petits ou
     # hors de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
     assert 0 < len(unique_groups) <= 152
+
+
+def _write_synthetic_zones_geojson(path):
+    """3 polygones carrés d'exactement 1 pixel, positionnés pour tomber chacun dans
+    une cellule distincte d'une grille 4x4 avec le geotransform Affine(1,0,0,0,-1,4)
+    (origine (0,4), pixel de 1 unité, nord en haut) : (row=0,col=0), (row=1,col=1),
+    (row=3,col=3). Pas de CRS explicite : rasterize_error_zones() ne le vérifie pas
+    (voir sa docstring), seule la correspondance géométrie/grille compte ici."""
+    geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"name": "zone_a"},
+                "geometry": {"type": "Polygon", "coordinates": [[[0, 3], [1, 3], [1, 4], [0, 4], [0, 3]]]},
+            },
+            {
+                "type": "Feature",
+                "properties": {"name": "zone_b"},
+                "geometry": {"type": "Polygon", "coordinates": [[[1, 2], [2, 2], [2, 3], [1, 3], [1, 2]]]},
+            },
+            {
+                "type": "Feature",
+                "properties": {"name": "zone_c"},
+                "geometry": {"type": "Polygon", "coordinates": [[[3, 0], [4, 0], [4, 1], [3, 1], [3, 0]]]},
+            },
+        ],
+    }
+    path.write_text(json.dumps(geojson))
+
+
+def test_rasterize_error_zones_matches_expected_polygon_positions(tmp_path):
+    geojson_path = tmp_path / "error_zones.geojson"
+    _write_synthetic_zones_geojson(geojson_path)
+
+    geotransform = Affine(1, 0, 0, 0, -1, 4)
+    shape = (4, 4)
+
+    zone_ids, id_to_attribute = rasterize_error_zones(str(geojson_path), geotransform, shape)
+
+    assert zone_ids.shape == shape
+    assert zone_ids.dtype == np.int32
+
+    expected = np.zeros(shape, dtype=np.int32)
+    expected[0, 0] = 1
+    expected[1, 1] = 2
+    expected[3, 3] = 3
+    np.testing.assert_array_equal(zone_ids, expected)
+
+    # Tout le reste de la grille doit rester hors-zone (0).
+    assert int((zone_ids == 0).sum()) == shape[0] * shape[1] - 3
+
+    assert id_to_attribute == {1: "zone_a", 2: "zone_b", 3: "zone_c"}
+
+
+def test_rasterize_error_zones_returns_none_when_no_id_field(tmp_path):
+    geojson_path = tmp_path / "error_zones_no_name.geojson"
+    geojson_path.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"unrelated_field": "x"},
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [[[0, 3], [1, 3], [1, 4], [0, 4], [0, 3]]],
+                        },
+                    }
+                ],
+            }
+        )
+    )
+
+    zone_ids, id_to_attribute = rasterize_error_zones(str(geojson_path), Affine(1, 0, 0, 0, -1, 4), (4, 4))
+
+    assert id_to_attribute is None
+    assert int(zone_ids.max()) == 1

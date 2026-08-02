@@ -1,11 +1,14 @@
-"""Rasterisation de la vérité terrain vectorielle (polygones mangrove / non-mangrove).
+"""Rasterisation de vecteurs de vérité terrain et de zones d'analyse.
 
 Convertit des polygones digitalisés manuellement (champ CLASS_FIELD, valeurs
 1=mangrove / 0=non-mangrove) en masque raster binaire aligné pixel à pixel sur
 un raster de référence (typiquement une bande de sample_data/subset/), ainsi
 qu'un raster d'identifiants de polygone (voir rasterize_polygon_groups) utilisé
 par core/band_discovery.py pour un découpage k-fold par groupe (GroupKFold)
-plutôt que par pixel individuel.
+plutôt que par pixel individuel. rasterize_error_zones() applique la même
+logique de rasterisation à un usage différent : des zones dessinées librement
+par un opérateur (pas la vérité terrain officielle), consommées par
+core.validation.evaluate_by_zone().
 
 Module pur Python : rasterio (rasterisation) + pyogrio/shapely (lecture
 vectorielle) — aucune dépendance à qgis.core / qgis.gui, testable avec pytest
@@ -23,14 +26,44 @@ from shapely.geometry import mapping
 # fichier vectoriel de vérité terrain.
 CLASS_FIELD = "Classe"
 
+# Champs candidats (par ordre de priorité, insensible à la casse) pour associer un nom
+# lisible à chaque zone dans rasterize_error_zones() — ce vecteur n'a pas de schéma
+# imposé (contrairement à CLASS_FIELD pour la vérité terrain), donc pas de nom de champ
+# unique garanti : on essaie les conventions les plus courantes plutôt que d'en imposer une.
+_ID_FIELD_CANDIDATES = ("name", "nom", "id", "label", "descriptio", "zone")
+
 
 class GroundTruthError(Exception):
-    """Erreur lors de la lecture ou de la rasterisation de la vérité terrain vectorielle."""
+    """Erreur lors de la lecture ou de la rasterisation d'un vecteur (vérité terrain ou zones)."""
 
 
 def _reference_grid(reference_raster_path):
     with rasterio.open(reference_raster_path) as ref:
         return ref.crs, ref.transform, ref.height, ref.width
+
+
+def _read_vector_geometries(vector_path):
+    """Lit les géométries et attributs bruts d'un fichier vectoriel via pyogrio (2D forcé).
+
+    Partagé par toutes les fonctions rasterize_*() de ce module : c'est la partie
+    strictement identique de la lecture (peu importe qu'il s'agisse de vérité terrain
+    avec CLASS_FIELD ou d'un vecteur de zones libre) ; chaque fonction appelante ajoute
+    ensuite sa propre validation spécifique par-dessus.
+
+    Raises:
+        GroundTruthError: fichier vide (aucune géométrie).
+    """
+    meta, _index, geometry_wkb, field_data = read_vector(vector_path, force_2d=True)
+
+    if len(geometry_wkb) == 0:
+        raise GroundTruthError(f"Aucune géométrie trouvée dans '{vector_path}'.")
+
+    return meta, geometry_wkb, field_data
+
+
+def _to_geojson_geometries(geometry_wkb):
+    """Convertit un tableau de géométries WKB (pyogrio) en géométries GeoJSON-like (rasterio.features.rasterize)."""
+    return [mapping(wkb.loads(geom_wkb)) for geom_wkb in geometry_wkb]
 
 
 def _read_ground_truth_vector(vector_path, ref_crs):
@@ -44,11 +77,8 @@ def _read_ground_truth_vector(vector_path, ref_crs):
         GroundTruthError: fichier vide, champ CLASS_FIELD absent, valeur non 0/1
             ou nulle, CRS du vecteur incompatible avec ref_crs.
     """
-    meta, _index, geometry_wkb, field_data = read_vector(vector_path, force_2d=True)
+    meta, geometry_wkb, field_data = _read_vector_geometries(vector_path)
     fields = list(meta["fields"])
-
-    if len(geometry_wkb) == 0:
-        raise GroundTruthError(f"Aucune géométrie trouvée dans '{vector_path}'.")
 
     if CLASS_FIELD not in fields:
         raise GroundTruthError(
@@ -106,10 +136,7 @@ def rasterize_ground_truth(vector_path, reference_raster_path):
     ref_crs, ref_transform, ref_height, ref_width = _reference_grid(reference_raster_path)
     geometry_wkb, class_values = _read_ground_truth_vector(vector_path, ref_crs)
 
-    shapes = [
-        (mapping(wkb.loads(geom_wkb)), int(class_value))
-        for geom_wkb, class_value in zip(geometry_wkb, class_values)
-    ]
+    shapes = list(zip(_to_geojson_geometries(geometry_wkb), (int(v) for v in class_values)))
 
     mask = rasterize(
         shapes=shapes,
@@ -147,10 +174,7 @@ def rasterize_polygon_groups(vector_path, reference_raster_path):
     ref_crs, ref_transform, ref_height, ref_width = _reference_grid(reference_raster_path)
     geometry_wkb, _class_values = _read_ground_truth_vector(vector_path, ref_crs)
 
-    shapes = [
-        (mapping(wkb.loads(geom_wkb)), polygon_id)
-        for polygon_id, geom_wkb in enumerate(geometry_wkb, start=1)
-    ]
+    shapes = list(zip(_to_geojson_geometries(geometry_wkb), range(1, len(geometry_wkb) + 1)))
 
     groups = rasterize(
         shapes=shapes,
@@ -162,3 +186,73 @@ def rasterize_polygon_groups(vector_path, reference_raster_path):
     )
 
     return groups
+
+
+def _detect_id_field(fields):
+    """Cherche, par ordre de priorité dans _ID_FIELD_CANDIDATES, un champ pouvant servir de nom de zone."""
+    fields_by_lower_name = {field.lower(): field for field in fields}
+    for candidate in _ID_FIELD_CANDIDATES:
+        if candidate in fields_by_lower_name:
+            return fields_by_lower_name[candidate]
+    return None
+
+
+def rasterize_error_zones(vector_path, geotransform, shape):
+    """Rasterise des polygones de zones d'erreur dessinées librement, un identifiant entier par polygone.
+
+    Contrairement à rasterize_ground_truth()/rasterize_polygon_groups(), ce vecteur
+    n'est pas la vérité terrain officielle (aucun champ CLASS_FIELD attendu) : c'est
+    une annotation libre, typiquement dessinée a posteriori par un opérateur pour
+    délimiter où un classificateur s'est trompé (voir METHODOLOGY.md, diagnostic de
+    sur-classification de core/classification.py). Le raster zone_ids produit est
+    directement utilisable par core.validation.evaluate_by_zone() pour comparer la
+    performance du classificateur zone par zone.
+
+    Cette fonction prend directement une grille cible (geotransform, shape) plutôt
+    qu'un raster de référence à ouvrir : le vecteur de zones n'est pas nécessairement
+    accompagné d'un raster dédié, et l'appelant a généralement déjà cette grille en
+    main (ex. depuis un rasterio dataset déjà ouvert). Le CRS du vecteur n'est donc
+    pas revérifié ici (pas de CRS de référence disponible) — contrairement aux autres
+    fonctions de ce module, c'est la responsabilité de l'appelant de s'assurer que le
+    vecteur de zones est dans le même CRS que la grille décrite par geotransform.
+
+    Args:
+        vector_path: chemin vers un fichier vectoriel (Shapefile ou GeoPackage) de
+            polygones de zones, dans le même CRS que la grille cible.
+        geotransform: affine.Affine décrivant la grille cible (ex. dataset.transform).
+        shape: tuple (height, width) de la grille cible.
+
+    Returns:
+        (zone_ids, id_to_attribute) :
+        - zone_ids: np.ndarray int32 de forme `shape` : 1..N = identifiant de zone
+          (1-based, ordre de lecture du fichier), 0 = hors de toute zone d'erreur.
+        - id_to_attribute: dict {int: str} associant chaque identifiant de zone à la
+          valeur du premier champ trouvé parmi _ID_FIELD_CANDIDATES (name, nom, id,
+          label, descriptio, zone — insensible à la casse), ou None si aucun de ces
+          champs n'existe dans le fichier.
+
+    Raises:
+        GroundTruthError: fichier vectoriel vide (aucune géométrie).
+    """
+    meta, geometry_wkb, field_data = _read_vector_geometries(vector_path)
+    fields = list(meta["fields"])
+
+    shapes = list(zip(_to_geojson_geometries(geometry_wkb), range(1, len(geometry_wkb) + 1)))
+
+    zone_ids = rasterize(
+        shapes=shapes,
+        out_shape=shape,
+        transform=geotransform,
+        fill=0,
+        dtype="int32",
+        all_touched=False,
+    )
+
+    id_field = _detect_id_field(fields)
+    if id_field is None:
+        id_to_attribute = None
+    else:
+        values = field_data[fields.index(id_field)]
+        id_to_attribute = {zone_id: str(value) for zone_id, value in enumerate(values, start=1)}
+
+    return zone_ids, id_to_attribute
