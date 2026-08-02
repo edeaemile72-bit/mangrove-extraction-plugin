@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from affine import Affine
+from pyogrio.raw import read as read_vector
 
 from mangrove_extraction.core.ground_truth import (
     GroundTruthError,
@@ -78,12 +79,17 @@ def test_rasterize_polygon_groups_matches_band_shape_and_polygon_count():
     assert groups.shape == bands["B02"]["data"].shape
     assert groups.dtype == np.int32
 
+    # Nombre de polygones lu dynamiquement dans le fichier (plutôt qu'une valeur
+    # figée dans le test) : Mangrove_AOI.shp est régulièrement édité dans QGIS au fil
+    # des sessions (digitalisation continue de la vérité terrain), un décompte codé en
+    # dur casse ce test à chaque édition sans indiquer un vrai problème.
+    _, _index, geometry_wkb, _field_data = read_vector(VECTOR_PATH)
+    n_polygons_in_file = len(geometry_wkb)
+
     unique_groups = set(np.unique(groups)) - {0}
-    # 152 polygones dans Mangrove_AOI.shp (91 non-mangrove + 61 mangrove, après
-    # enrichissement ciblé sur les classes confondantes — voir METHODOLOGY.md) : au
-    # plus 152 identifiants de groupe distincts (certains polygones, très petits ou
-    # hors de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
-    assert 0 < len(unique_groups) <= 152
+    # Au plus un identifiant de groupe par polygone du fichier (certains polygones,
+    # très petits ou hors de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
+    assert 0 < len(unique_groups) <= n_polygons_in_file
 
 
 def _write_synthetic_zones_geojson(path):
