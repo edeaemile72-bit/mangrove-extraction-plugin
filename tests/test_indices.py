@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 from mangrove_extraction.core.indices import MissingBandError, cmri, mndwi, mvi, ndvi, ndwi
-from mangrove_extraction.core.preprocessing import load_bands
+from mangrove_extraction.core.preprocessing import load_bands, resample_swir_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+R20M_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "R20m"
 PREFIX = "T31NDH_20260527T100551"
 
 BAND_PATHS = {
@@ -17,11 +18,17 @@ BAND_PATHS = {
     "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
     "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
 }
+SWIR_PATHS = {"B11": str(R20M_DIR / f"{PREFIX}_B11_20m_clip.tif")}
 
 
 @pytest.fixture(scope="module")
 def bands():
     return load_bands(BAND_PATHS)
+
+
+@pytest.fixture(scope="module")
+def swir_b11(bands):
+    return resample_swir_bands(SWIR_PATHS, BAND_PATHS["B02"])["B11"]["data"]
 
 
 def test_ndvi_computes_without_error_and_is_bounded(bands):
@@ -74,3 +81,29 @@ def test_mvi_raises_missing_band_error_without_swir(bands):
 def test_cmri_raises_missing_band_error_without_swir(bands):
     with pytest.raises(MissingBandError):
         cmri(bands["B08"]["data"], bands["B04"]["data"], bands["B03"]["data"])
+
+
+def test_mndwi_computes_without_error_and_is_bounded_with_real_swir(bands, swir_b11):
+    result = mndwi(bands["B03"]["data"], swir_b11)
+
+    assert result.dtype == np.float32
+    assert result.shape == bands["B03"]["data"].shape
+    assert np.all(result >= -1.0) and np.all(result <= 1.0)
+    assert not np.any(np.isnan(result))
+
+
+def test_mvi_computes_without_error_with_real_swir(bands, swir_b11):
+    result = mvi(bands["B08"]["data"], bands["B03"]["data"], swir_b11)
+
+    assert result.dtype == np.float32
+    assert result.shape == bands["B08"]["data"].shape
+    assert not np.any(np.isnan(result))
+    assert not np.any(np.isinf(result))
+
+
+def test_cmri_computes_without_error_with_real_swir(bands, swir_b11):
+    result = cmri(bands["B08"]["data"], bands["B04"]["data"], bands["B03"]["data"], swir_b11)
+
+    assert result.dtype == np.float32
+    assert result.shape == bands["B08"]["data"].shape
+    assert not np.any(np.isnan(result))

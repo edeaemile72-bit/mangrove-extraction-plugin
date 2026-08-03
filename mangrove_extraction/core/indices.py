@@ -52,15 +52,19 @@ def ndwi(green, nir):
 def mndwi(green, swir=None):
     """MNDWI = (B03 - B11) / (B03 + B11) — NDWI modifié substituant le SWIR au PIR (Xu, 2006).
 
-    Nécessite la bande SWIR B11 (résolution native 20 m), indisponible dans le
-    sous-extrait actuel (sample_data/subset/, R10 seulement) : voir METHODOLOGY.md.
+    Nécessite la bande SWIR B11, à sa résolution native (20 m) ou rééchantillonnée à 10 m
+    via core.preprocessing.resample_swir_bands() pour être combinable avec les autres bandes
+    R10 — voir METHODOLOGY.md pour le choix de la méthode de rééchantillonnage (bilinéaire)
+    et un premier aperçu du pouvoir discriminant de MNDWI sur les classes confondantes
+    (cocoteraie, fourré littoral à tendance marécageuse).
 
     Raises:
         MissingBandError: si swir n'est pas fourni.
     """
     if swir is None:
         raise MissingBandError(
-            "MNDWI nécessite la bande SWIR B11, non fournie (indisponible dans le sous-extrait R10 actuel)."
+            "MNDWI nécessite la bande SWIR B11 (voir core.preprocessing.resample_swir_bands() "
+            "pour la porter sur la grille R10)."
         )
     return _normalized_difference(green, swir)
 
@@ -71,14 +75,19 @@ def mvi(nir, green, swir=None):
     Ratio non borné à [-1, 1] par construction (contrairement à NDVI/NDWI/MNDWI) :
     aucun clip n'est appliqué, conformément à sa définition dans la littérature.
 
-    Nécessite la bande SWIR B11, indisponible dans le sous-extrait actuel : voir METHODOLOGY.md.
+    Nécessite la bande SWIR B11 (voir mndwi() ci-dessus pour son obtention à 10 m).
+    ATTENTION : dénominateur (SWIR - Vert) proche de zéro sur une partie non négligeable
+    des pixels observés sur sample_data/subset/, produisant des valeurs extrêmes et une
+    distribution numériquement instable — voir la mise en garde dans METHODOLOGY.md avant
+    d'utiliser cet indice pour une comparaison quantitative entre classes.
 
     Raises:
         MissingBandError: si swir n'est pas fourni.
     """
     if swir is None:
         raise MissingBandError(
-            "MVI nécessite la bande SWIR B11, non fournie (indisponible dans le sous-extrait R10 actuel)."
+            "MVI nécessite la bande SWIR B11 (voir core.preprocessing.resample_swir_bands() "
+            "pour la porter sur la grille R10)."
         )
 
     nir = nir.astype(np.float32)
@@ -99,15 +108,15 @@ def cmri(nir, red, green, swir=None):
     variante utilisant le MNDWI plutôt que le NDWI classique pour renforcer le
     contraste végétation/eau en zone côtière).
 
-    Nécessite la bande SWIR B11 (via MNDWI), indisponible dans le sous-extrait actuel :
-    voir METHODOLOGY.md.
+    Nécessite la bande SWIR B11 (via MNDWI) — voir mndwi() ci-dessus pour son obtention à 10 m.
 
     Raises:
         MissingBandError: si swir n'est pas fourni.
     """
     if swir is None:
         raise MissingBandError(
-            "CMRI nécessite la bande SWIR B11 (via MNDWI), non fournie (indisponible dans le sous-extrait R10 actuel)."
+            "CMRI nécessite la bande SWIR B11 (via MNDWI) (voir core.preprocessing.resample_swir_bands() "
+            "pour la porter sur la grille R10)."
         )
 
     result = ndvi(nir, red) - mndwi(green, swir)

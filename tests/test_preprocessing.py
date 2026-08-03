@@ -4,16 +4,19 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from rasterio.warp import Resampling
 
 from mangrove_extraction.core.preprocessing import (
     AlignmentError,
     BandLoadError,
     check_alignment,
     load_bands,
+    resample_swir_bands,
     stack_bands,
 )
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+R20M_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "R20m"
 PREFIX = "T31NDH_20260527T100551"
 
 BAND_PATHS = {
@@ -21,6 +24,12 @@ BAND_PATHS = {
     "B03": str(SUBSET_DIR / f"{PREFIX}_B03_10m_subset.tif"),
     "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
     "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
+}
+REFERENCE_RASTER = BAND_PATHS["B02"]
+
+SWIR_PATHS = {
+    "B11": str(R20M_DIR / f"{PREFIX}_B11_20m_clip.tif"),
+    "B12": str(R20M_DIR / f"{PREFIX}_B12_20m_clip.tif"),
 }
 
 
@@ -70,3 +79,52 @@ def test_check_alignment_detects_dimension_mismatch():
 
     with pytest.raises(AlignmentError):
         check_alignment(tampered)
+
+
+def test_resample_swir_bands_matches_reference_grid():
+    resampled = resample_swir_bands(SWIR_PATHS, REFERENCE_RASTER)
+
+    assert set(resampled.keys()) == {"B11", "B12"}
+
+    r10_bands = load_bands(BAND_PATHS)
+    reference = r10_bands["B02"]
+    for name, band in resampled.items():
+        assert band["width"] == reference["width"]
+        assert band["height"] == reference["height"]
+        assert band["crs"] == reference["crs"]
+        assert band["transform"] == reference["transform"]
+        assert band["data"].shape == reference["data"].shape
+        assert band["data"].size > 0
+
+
+def test_resample_swir_bands_combinable_with_r10_bands_via_check_alignment():
+    r10_bands = load_bands(BAND_PATHS)
+    swir_bands = resample_swir_bands(SWIR_PATHS, REFERENCE_RASTER)
+
+    merged = {**r10_bands, **swir_bands}
+
+    assert check_alignment(merged) is True
+
+
+def test_resample_swir_bands_missing_file_raises_explicit_error():
+    bad_paths = dict(SWIR_PATHS)
+    bad_paths["B11"] = str(R20M_DIR / "fichier_inexistant.tif")
+
+    with pytest.raises(BandLoadError):
+        resample_swir_bands(bad_paths, REFERENCE_RASTER)
+
+
+def test_resample_swir_bands_method_choice_affects_result():
+    """Justifie empiriquement le choix documenté (RESAMPLING_METHOD = bilinéaire, voir le
+    module et METHODOLOGY.md) : vérifie que la méthode de rééchantillonnage a un effet mesurable
+    sur le résultat, pour qu'elle ne soit pas un détail d'implémentation sans conséquence."""
+    bilinear = resample_swir_bands(SWIR_PATHS, REFERENCE_RASTER, resampling=Resampling.bilinear)
+    nearest = resample_swir_bands(SWIR_PATHS, REFERENCE_RASTER, resampling=Resampling.nearest)
+
+    b11_bilinear = bilinear["B11"]["data"].astype(np.float64)
+    b11_nearest = nearest["B11"]["data"].astype(np.float64)
+
+    assert not np.array_equal(b11_bilinear, b11_nearest)
+    # Le plus proche voisin duplique chaque pixel source en blocs de 2x2 (facteur 20m/10m) :
+    # nombre de valeurs uniques nettement plus faible qu'en bilinéaire, qui lisse entre pixels.
+    assert len(np.unique(b11_nearest)) < len(np.unique(b11_bilinear))

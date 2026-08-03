@@ -12,7 +12,7 @@ Produit Sentinel-2 **L2A** (réflectance de surface, Copernicus/ESA), tuile MGRS
 
 **Limite connue :** seuls les fichiers bande individuels (.jp2) ont été déposés, sans le produit SAFE complet ni ses métadonnées (`MTD_MSIL2A.xml`, `MTD_TL.xml`). L'identifiant de produit exact, l'orbite relative et le taux de couverture nuageuse ne sont donc pas vérifiables à partir des seules données présentes ici. À compléter si le produit SAFE complet devient disponible.
 
-**Bandes SWIR (B11/B12, R20) :** absentes de ce dépôt — aucun dossier `R20m/` n'a été fourni. Le plugin devra donc, pour l'instant, se limiter aux 4 bandes R10 pour ce jeu de test ; l'intégration SWIR (avec rééchantillonnage 20 m → 10 m) sera traitée dans une session ultérieure si des bandes R20 sont ajoutées.
+**Bandes SWIR (B11/B12, R20) :** disponibles depuis le 2026-08-03 dans `R20m/` (10 bandes : B01-B07, B8A, B11, B12, résolution native 20 m). Deux dépôts antérieurs ont dû être corrigés avant utilisation : le premier ne couvrait pas intégralement l'emprise du sous-extrait R10 (30 m manquants à l'ouest) ; le second couvrait bien l'emprise mais avait des pixels légèrement hors grille (19,96 × 20,0 m au lieu de 20 × 20 m exactement, origine non alignée sur la grille native de la tuile) — corrigé par recalage géométrique (`gdalwarp -tr 20 20 -tap`, plus proche voisin, opération purement géométrique sans altération des valeurs). `core/preprocessing.resample_swir_bands()` porte B11/B12 sur la grille exacte du sous-extrait R10 (rééchantillonnage bilinéaire, choix justifié dans `METHODOLOGY.md`) ; les fichiers rééchantillonnés sont matérialisés dans `subset/` (voir ci-dessous).
 
 ## Zone de test (sous-extrait)
 
@@ -31,16 +31,20 @@ sample_data/
 │   ├── T31NDH_20260527T100551_B03_10m.jp2        # vert
 │   ├── T31NDH_20260527T100551_B04_10m.jp2        # rouge
 │   └── T31NDH_20260527T100551_B08_10m.jp2        # proche infrarouge
-├── subset/                                       # sous-extrait de test, versionné dans git (~1,2 Mo)
+├── R20m/                                         # bandes R20 recadrées sur l'emprise du sous-extrait, versionné (~740 Ko)
+│   ├── T31NDH_20260527T100551_B01_20m_clip.tif … B07, B8A, B11, B12
+├── subset/                                       # sous-extrait de test, versionné dans git
 │   ├── T31NDH_20260527T100551_B02_10m_subset.tif
 │   ├── T31NDH_20260527T100551_B03_10m_subset.tif
 │   ├── T31NDH_20260527T100551_B04_10m_subset.tif
-│   └── T31NDH_20260527T100551_B08_10m_subset.tif
+│   ├── T31NDH_20260527T100551_B08_10m_subset.tif
+│   ├── T31NDH_20260527T100551_B11_10m_resampled_subset.tif   # B11 rééchantillonné bilinéaire 20→10 m
+│   └── T31NDH_20260527T100551_B12_10m_resampled_subset.tif   # B12 rééchantillonné bilinéaire 20→10 m
 └── ground_truth/                                 # vérité terrain digitalisée manuellement, versionnée dans git
     └── Mangrove_AOI.shp (+ .dbf/.shx/.prj/.cpg/.qmd)
 ```
 
-`R10m/` (≈246 Mo pour les 4 bandes) est exclu du dépôt git (voir `.gitignore`) : trop volumineux pour être versionné et non nécessaire à la reproductibilité, puisque le sous-extrait dans `subset/` suffit pour les tests unitaires du module `core/`. Seul `subset/` est suivi par git.
+`R10m/` (≈246 Mo pour les 4 bandes) est exclu du dépôt git (voir `.gitignore`) : trop volumineux pour être versionné et non nécessaire à la reproductibilité, puisque le sous-extrait dans `subset/` suffit pour les tests unitaires du module `core/`. `R20m/` (recadré sur l'emprise du sous-extrait, ~74 Ko/bande) est en revanche assez petit pour être versionné directement.
 
 ## Vérification d'alignement et de projection
 
