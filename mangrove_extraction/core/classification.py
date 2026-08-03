@@ -28,7 +28,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
 
 from .band_discovery import RANDOM_STATE, _splits_from_fold_assignment, _stable_fold_assignment
-from .indices import ndvi, ndwi
+from .indices import mndwi, ndvi, ndwi
 
 # Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
 # (voir core/preprocessing.stack_bands(bands, order=BAND_ORDER)).
@@ -140,34 +140,43 @@ def find_optimal_threshold(index_array, ground_truth_mask, polygon_ids, k_folds=
 
 
 def _build_features(bands, swir_b11):
-    """Construit la matrice de features (bandes brutes + NDVI + NDWI + B11 brut) à partir du
-    stack 3D BAND_ORDER et de la bande SWIR B11 rééchantillonnée sur la même grille.
+    """Construit la matrice de features (bandes brutes + NDVI + NDWI + MNDWI + B11 brut) à
+    partir du stack 3D BAND_ORDER et de la bande SWIR B11 rééchantillonnée sur la même grille.
 
     Historique — NDWI (2026-08-02) : ajouté aux features par défaut suite à un test
     comparatif (voir METHODOLOGY.md, section "Ajout de NDWI comme feature") : gain net et
-    mesuré (Kappa global 0,4028 → 0,4236 ; Kappa moyen sur les zones de sur-classification
-    ciblées 0,035 → 0,071 ; 3 zones corrigées, aucune régression), confirmé réellement
-    exploité par le Random Forest (2ᵉ feature la plus importante du modèle, derrière NDVI).
+    mesuré, confirmé réellement exploité par le Random Forest (2ᵉ feature la plus importante
+    du modèle, derrière NDVI).
 
-    B11 brut (2026-08-03) : ajouté suite à un test comparatif à quatre configurations
-    (base ; +MNDWI ; +MNDWI+B11 ; +B11 seul), voir METHODOLOGY.md section "Intégration du
-    SWIR comme feature du Random Forest". Retenu sur le critère de performance pure : la
-    config "+B11 seul" obtient le meilleur Kappa global des quatre (0,4265) et égale la
-    config combinée (+MNDWI+B11) sur le Kappa moyen par zone (0,2235, contre 0,2000 pour
-    MNDWI seul). B11 brut, une fois dans un modèle non linéaire comme Random Forest, capte
-    à lui seul l'essentiel de l'information SWIR utile sans passer par la normalisation en
-    ratio de MNDWI. Gain net sur les zones de sur-classification ciblées (Kappa moyen
-    0,035 → 0,2235, zones à Kappa nul 82/85 → 66/85) et sur la confusion avec la cocoteraie
-    en particulier (pixels cocoteraie classés à tort mangrove : 5,90 % → 2,48 %). Comme pour
-    NDWI, gain partiel : la majorité des zones de sur-classification restent mal classées
-    malgré cet ajout — voir METHODOLOGY.md pour le détail chiffré complet des 4 configurations.
+    B11 brut (2026-08-03, remplacé depuis) : ajouté seul suite à un premier test comparatif à
+    quatre configurations (base ; +MNDWI ; +MNDWI+B11 ; +B11 seul) sous le protocole GroupKFold
+    alors en place, retenu sur le critère de performance pure de l'époque. Ce protocole s'est
+    révélé instable (voir METHODOLOGY.md, section "Stabilisation du découpage k-fold") ; les
+    quatre configurations ont été recalculées sous le découpage déterministe qui l'a remplacé.
+
+    MNDWI + B11 combinés (2026-08-04, config actuelle) : sous le protocole stabilisé, le
+    classement entre les quatre configurations se redistribue — "+B11 seul" (alors en place)
+    devient la plus faible des trois configurations SWIR sur le Kappa global et le Kappa
+    moyen par zone, tandis que "+MNDWI+B11" (combiné) passe en tête sur ces deux métriques et
+    n'est jamais la pire des quatre sur aucun des trois axes suivis (Kappa global, Kappa zones
+    ciblées, cocoteraie) — "+B11 seul" sacrifiait de la performance générale (dernier rang sur
+    Kappa global et zones) pour un gain marginal spécifique à la cocoteraie (1 pixel d'écart
+    sur 322). Un test d'ablation confirme que ce n'est pas un simple partage arbitraire d'un
+    même signal : la config combinée bat systématiquement les deux configs à un seul
+    descripteur SWIR sur les deux métriques générales, signe d'une complémentarité réelle
+    entre MNDWI et B11 plutôt que d'une pure redondance — voir METHODOLOGY.md, section
+    "Intégration du SWIR comme feature du Random Forest", pour le détail chiffré complet et
+    l'avertissement sur l'interprétation de leurs importances individuelles (MNDWI est
+    arithmétiquement dérivé de B11, donc fortement corrélé : l'importance d'impureté par
+    feature ne permet pas de leur attribuer une contribution causale propre).
 
     Args:
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER (B02, B03, B04, B08).
         swir_b11: np.ndarray (height, width) — bande B11 rééchantillonnée sur la même grille
-            que bands (voir core.preprocessing.resample_swir_bands()). Obligatoire : B11 fait
-            partie des features par défaut, pas d'une option silencieusement désactivée en
-            son absence (cf. la même logique que MissingBandError dans core/indices.py).
+            que bands (voir core.preprocessing.resample_swir_bands()). Obligatoire : B11 (et
+            MNDWI, qui en dérive) font partie des features par défaut, pas d'une option
+            silencieusement désactivée en son absence (cf. la même logique que
+            MissingBandError dans core/indices.py).
     """
     bands = np.asarray(bands)
     if bands.shape[0] != len(BAND_ORDER):
@@ -190,19 +199,20 @@ def _build_features(bands, swir_b11):
     b02, b03, b04, b08 = (bands[i].ravel() for i in range(4))
     ndvi_values = ndvi(bands[3], bands[2]).ravel()
     ndwi_values = ndwi(bands[1], bands[3]).ravel()
+    mndwi_values = mndwi(bands[1], swir_b11).ravel()
     b11_values = swir_b11.astype(np.float32).ravel()
 
     features = np.column_stack(
-        [b02, b03, b04, b08, ndvi_values, ndwi_values, b11_values]
+        [b02, b03, b04, b08, ndvi_values, ndwi_values, mndwi_values, b11_values]
     ).astype(np.float32)
-    feature_names = [*BAND_ORDER, "NDVI", "NDWI", "B11"]
+    feature_names = [*BAND_ORDER, "NDVI", "NDWI", "MNDWI", "B11"]
     return features, feature_names
 
 
 def supervised_classification(
     bands, swir_b11, ground_truth_mask, polygon_ids, method="random_forest", k_folds=5, n_estimators=200
 ):
-    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + B11.
+    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + MNDWI + B11.
 
     Même protocole déterministe par polygone que core/band_discovery.py, mais avec un
     modèle réellement entraîné à chaque fold (contrairement au seuillage, sans

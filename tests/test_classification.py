@@ -112,7 +112,9 @@ def test_supervised_classification_returns_model_score_and_importances(
     assert hasattr(result["model"], "predict")
     assert not np.isnan(result["score_mean"])
     assert not np.isnan(result["score_std"])
-    assert set(result["feature_importances"].keys()) == {"B02", "B03", "B04", "B08", "NDVI", "NDWI", "B11"}
+    assert set(result["feature_importances"].keys()) == {
+        "B02", "B03", "B04", "B08", "NDVI", "NDWI", "MNDWI", "B11",
+    }
     assert abs(sum(result["feature_importances"].values()) - 1.0) < 1e-6
 
 
