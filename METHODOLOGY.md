@@ -152,3 +152,56 @@ Tous les écarts sont statistiquement significatifs (Mann-Whitney p < 10⁻⁸ d
 **⚠️ MVI numériquement instable sur cet échantillon.** Les valeurs vont de −854 à +2049 (contre [−1, 1] pour les indices normalisés), avec un écart-type très supérieur à la moyenne pour chaque classe — signe de dénominateurs (SWIR − Vert) proches de zéro sur une partie non négligeable des pixels. Les tailles d'effet rapportées pour MVI (~0,4) sont donc peu fiables et ne doivent pas être comparées directement à celles de MNDWI/CMRI sans un traitement de cette instabilité (ex. exclusion des pixels à dénominateur proche de zéro, ou reformulation), non entrepris à ce stade.
 
 **⚠️ Résultat exploratoire (« premier aperçu »), pas encore validé dans le classifieur.** Ces distributions sont calculées sur l'ensemble des pixels de chaque classe, indépendamment de toute validation croisée ou protocole GroupKFold — elles indiquent un potentiel de séparabilité univariée, pas une performance de classification. L'étape suivante logique (non entreprise dans cette session) est de tester l'ajout de B11 et/ou MNDWI comme feature(s) supplémentaire(s) de `supervised_classification()`, avec le même protocole GroupKFold que pour l'ajout de NDWI, en particulier sur les 79 zones de sur-classification encore à Kappa nul — c'est ce test, et lui seul, qui confirmera ou non un gain réel une fois le SWIR intégré au modèle multivarié plutôt qu'observé en univarié.
+
+### Intégration du SWIR comme feature du Random Forest (core/classification.py) — 2026-08-03
+
+**Protocole.** Suite au premier aperçu univarié ci-dessus, quatre configurations de features ont été comparées sous le protocole habituel (GroupKFold 5-fold par polygone, `class_weight="balanced"`, `RANDOM_STATE=42`, vérité terrain à 176 polygones) : **A** = base (B02, B03, B04, B08, NDVI, NDWI — config alors en place) ; **B** = A + MNDWI ; **C** = A + MNDWI + B11 brut ; **D** = A + B11 brut seul (sans MNDWI), cette dernière configuration ajoutée spécifiquement pour isoler si le gain observé provient de la normalisation MNDWI ou simplement de la présence de l'information SWIR brute.
+
+**Résultat global (hors-échantillon) :**
+
+| | A : base (6 feat.) | B : +MNDWI (7) | C : +MNDWI+B11 (8) | D : +B11 seul (7) |
+|---|---|---|---|---|
+| Kappa global | 0,4157 | 0,4235 | 0,4199 | **0,4265** |
+| Accuracy | 0,9893 | 0,9899 | 0,9898 | 0,9899 |
+| Précision mangrove | 0,3804 | 0,3994 | 0,3979 | 0,4019 |
+| Rappel mangrove | 0,4714 | 0,4624 | 0,4560 | 0,4660 |
+| FP / FN | 847 / 583 | 767 / 593 | 761 / 600 | 765 / 589 |
+
+**Résultat par zone (85 clusters de sur-classification, même protocole que le test NDWI) :**
+
+| | A | B | C | D |
+|---|---|---|---|---|
+| Kappa moyen | 0,0353 | 0,2000 | **0,2235** | **0,2235** |
+| Zones à Kappa=0 | 82/85 | 68/85 | 66/85 | 66/85 |
+| Zones améliorées / dégradées (vs A) | — | 15 / **1** | 17 / **1** | 17 / **1** |
+
+**Correction d'un point rapporté de façon incomplète en cours de session : il y a bien 1 zone dégradée dans les trois configurations SWIR (zone 72), pas 0.** Contrairement à l'ajout de NDWI (0 régression observée), l'ajout du SWIR en dégrade systématiquement une, quelle que soit la configuration testée — signalé explicitement plutôt que d'implicitement laisser croire à une amélioration strictement monotone.
+
+**Résultat cocoteraie (322 px, 22 polygones)**, le cas d'usage explicitement ciblé car identifié comme le moins bien séparé par NDVI seul dans l'analyse univariée :
+
+| | A | B | C | D |
+|---|---|---|---|---|
+| Px cocoteraie classés à tort mangrove | 19 (5,90 %) | 7 (2,17 %) | **6 (1,86 %)** | 8 (2,48 %) |
+| Kappa moyen par polygone | 0,455 | 0,773 | **0,818** | 0,773 |
+| Accuracy moyenne par polygone | 0,670 | 0,867 | 0,873 | 0,870 |
+
+**Feature importances (modèle final, décroissance moyenne d'impureté) :**
+
+| Config A | Config B (+MNDWI) | Config C (+MNDWI+B11) | Config D (+B11 seul) |
+|---|---|---|---|
+| NDVI 0,3029 | NDVI 0,2401 | NDVI 0,2338 | NDVI 0,2395 |
+| NDWI 0,2328 | NDWI 0,2391 | NDWI 0,2094 | NDWI 0,2364 |
+| B04 0,1626 | B04 0,1713 | B04 0,1781 | B04 0,1687 |
+| B03 0,1210 | B02 0,1377 | B03 0,1102 | B02 0,1394 |
+| B02 0,1183 | B03 0,1100 | B02 0,1067 | B03 0,1052 |
+| B08 0,0625 | B08 0,0641 | B08 0,0776 | B08 0,0590 |
+| — | MNDWI 0,0377 | B11 0,0566 | B11 0,0518 |
+| — | — | MNDWI 0,0275 | — |
+
+MNDWI/B11 arrivent systématiquement en dernière position en importance moyenne d'impureté, malgré un effet massif sur les zones de sur-classification (Kappa moyen ×5,7 environ) et sur la cocoteraie spécifiquement (FP ÷2,7 environ) : l'importance globale moyenne, calculée sur l'ensemble des ~134 000 pixels dont l'écrasante majorité est un non-mangrove « facile » où le SWIR n'apporte rien, ne reflète pas l'apport d'une feature concentré sur un sous-ensemble restreint et difficile — c'est précisément pourquoi l'évaluation par zone (`evaluate_by_zone()`) et l'évaluation par classe ciblée (cocoteraie) ont été nécessaires pour objectiver ce résultat, une importance d'impureté globale seule l'aurait masqué.
+
+**Décision : MNDWI intégré comme feature par défaut de `supervised_classification()`.** `_build_features()` et `supervised_classification()` acceptent désormais un paramètre obligatoire `swir_b11` (pas de valeur par défaut `None` silencieuse — `ClassificationError` explicite si absent, même logique que `MissingBandError` dans `core/indices.py`), features = B02, B03, B04, B08, NDVI, NDWI, **MNDWI** (7 au total). `compare_classification_methods()` mis à jour en conséquence (changement de signature, tous les appelants — tests inclus — mis à jour).
+
+**Honnêteté sur le choix MNDWI vs B11 brut : ce n'est pas une supériorité numérique stricte.** La configuration D (B11 brut seul, sans MNDWI) obtient le meilleur Kappa global des quatre configurations (0,4265, supérieur à B) et égale C sur le Kappa moyen par zone (0,2235) — B11 brut, une fois dans un modèle non linéaire comme Random Forest, capte à lui seul l'essentiel de l'information utile du SWIR sans nécessiter la normalisation en ratio. MNDWI a été retenu plutôt que B11 brut pour son **interprétabilité** : c'est un indice publié, nommé, directement comparable à la littérature mangrove (Xu, 2006), ce qui sert l'objectif de portée scientifique du projet (cf. CLAUDE.md) — pas parce que les chiffres le désignent sans ambiguïté comme meilleur. Un lecteur qui comparerait uniquement les scores pourrait légitimement choisir B11 brut ou la combinaison des deux (C, meilleure sur la cocoteraie spécifiquement) ; ce choix reste documenté ici comme réversible si une session future en démontre l'intérêt.
+
+**Limite inchangée.** Comme pour NDWI, ce n'est pas une résolution du problème de sur-classification : 66 des 85 zones ciblées restent à Kappa nul même avec MNDWI et B11 combinés. Le gain est réel et significativement plus important que celui apporté par NDWI seul, mais partiel.

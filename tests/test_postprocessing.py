@@ -19,9 +19,10 @@ from mangrove_extraction.core.postprocessing import (
     postprocess_pipeline,
     remove_small_objects,
 )
-from mangrove_extraction.core.preprocessing import load_bands, stack_bands
+from mangrove_extraction.core.preprocessing import load_bands, resample_swir_bands, stack_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+R20M_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "R20m"
 GROUND_TRUTH_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "ground_truth"
 PREFIX = "T31NDH_20260527T100551"
 
@@ -31,6 +32,7 @@ BAND_PATHS = {
     "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
     "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
 }
+SWIR_PATHS = {"B11": str(R20M_DIR / f"{PREFIX}_B11_20m_clip.tif")}
 VECTOR_PATH = str(GROUND_TRUTH_DIR / "Mangrove_AOI.shp")
 
 # Random Forest allégé pour des tests rapides (la valeur par défaut de production est 200).
@@ -49,11 +51,14 @@ def raw_predicted_mask():
     données réelles — c'est cette sortie que core.postprocessing est censé nettoyer."""
     bands = load_bands(BAND_PATHS)
     band_stack = stack_bands(bands, list(BAND_ORDER))
+    swir_b11 = resample_swir_bands(SWIR_PATHS, BAND_PATHS["B02"])["B11"]["data"]
     mask = rasterize_ground_truth(VECTOR_PATH, BAND_PATHS["B02"])
     groups = rasterize_polygon_groups(VECTOR_PATH, BAND_PATHS["B02"])
 
-    rf_result = supervised_classification(band_stack, mask, groups, k_folds=5, n_estimators=_TEST_N_ESTIMATORS)
-    features, _ = _build_features(band_stack)
+    rf_result = supervised_classification(
+        band_stack, swir_b11, mask, groups, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+    features, _ = _build_features(band_stack, swir_b11)
     predicted = rf_result["model"].predict(features)
     return predicted.reshape(mask.shape).astype(np.uint8)
 

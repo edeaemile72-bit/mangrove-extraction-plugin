@@ -9,6 +9,7 @@ from sklearn.model_selection import GroupKFold
 from mangrove_extraction.core.band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
 from mangrove_extraction.core.classification import (
     BAND_ORDER,
+    ClassificationError,
     compare_classification_methods,
     find_optimal_threshold,
     supervised_classification,
@@ -16,9 +17,10 @@ from mangrove_extraction.core.classification import (
 )
 from mangrove_extraction.core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
 from mangrove_extraction.core.indices import ndvi
-from mangrove_extraction.core.preprocessing import load_bands, stack_bands
+from mangrove_extraction.core.preprocessing import load_bands, resample_swir_bands, stack_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
+R20M_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "R20m"
 GROUND_TRUTH_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "ground_truth"
 PREFIX = "T31NDH_20260527T100551"
 
@@ -28,6 +30,7 @@ BAND_PATHS = {
     "B04": str(SUBSET_DIR / f"{PREFIX}_B04_10m_subset.tif"),
     "B08": str(SUBSET_DIR / f"{PREFIX}_B08_10m_subset.tif"),
 }
+SWIR_PATHS = {"B11": str(R20M_DIR / f"{PREFIX}_B11_20m_clip.tif")}
 VECTOR_PATH = str(GROUND_TRUTH_DIR / "Mangrove_AOI.shp")
 
 # Random Forest allégé pour des tests rapides (la valeur par défaut de production est 200).
@@ -42,6 +45,11 @@ def bands():
 @pytest.fixture(scope="module")
 def band_stack(bands):
     return stack_bands(bands, list(BAND_ORDER))
+
+
+@pytest.fixture(scope="module")
+def swir_b11():
+    return resample_swir_bands(SWIR_PATHS, BAND_PATHS["B02"])["B11"]["data"]
 
 
 @pytest.fixture(scope="module")
@@ -97,21 +105,32 @@ def test_no_polygon_split_across_train_and_test_folds(ground_truth_mask, polygon
         assert train_polygons.isdisjoint(test_polygons), "un même polygone apparaît en train ET en test"
 
 
-def test_supervised_classification_returns_model_score_and_importances(band_stack, ground_truth_mask, polygon_ids):
+def test_supervised_classification_returns_model_score_and_importances(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
     result = supervised_classification(
-        band_stack, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
     )
 
     assert hasattr(result["model"], "predict")
     assert not np.isnan(result["score_mean"])
     assert not np.isnan(result["score_std"])
-    assert set(result["feature_importances"].keys()) == {"B02", "B03", "B04", "B08", "NDVI", "NDWI"}
+    assert set(result["feature_importances"].keys()) == {"B02", "B03", "B04", "B08", "NDVI", "NDWI", "MNDWI"}
     assert abs(sum(result["feature_importances"].values()) - 1.0) < 1e-6
 
 
-def test_compare_classification_methods_returns_structured_comparison(band_stack, ground_truth_mask, polygon_ids):
+def test_supervised_classification_raises_without_swir_b11(band_stack, ground_truth_mask, polygon_ids):
+    with pytest.raises(ClassificationError):
+        supervised_classification(
+            band_stack, None, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+        )
+
+
+def test_compare_classification_methods_returns_structured_comparison(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
     comparison = compare_classification_methods(
-        band_stack, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=21, n_estimators=_TEST_N_ESTIMATORS
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=21, n_estimators=_TEST_N_ESTIMATORS
     )
 
     assert not isinstance(comparison, bool)
