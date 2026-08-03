@@ -27,7 +27,7 @@ from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
 from sklearn.model_selection import GroupKFold
 
 from .band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
-from .indices import mndwi, ndvi, ndwi
+from .indices import ndvi, ndwi
 
 # Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
 # (voir core/preprocessing.stack_bands(bands, order=BAND_ORDER)).
@@ -137,7 +137,7 @@ def find_optimal_threshold(index_array, ground_truth_mask, polygon_ids, k_folds=
 
 
 def _build_features(bands, swir_b11):
-    """Construit la matrice de features (bandes brutes + NDVI + NDWI + MNDWI) à partir du
+    """Construit la matrice de features (bandes brutes + NDVI + NDWI + B11 brut) à partir du
     stack 3D BAND_ORDER et de la bande SWIR B11 rééchantillonnée sur la même grille.
 
     Historique — NDWI (2026-08-02) : ajouté aux features par défaut suite à un test
@@ -146,25 +146,25 @@ def _build_features(bands, swir_b11):
     ciblées 0,035 → 0,071 ; 3 zones corrigées, aucune régression), confirmé réellement
     exploité par le Random Forest (2ᵉ feature la plus importante du modèle, derrière NDVI).
 
-    MNDWI (2026-08-03) : ajouté suite à un second test comparatif à quatre configurations
+    B11 brut (2026-08-03) : ajouté suite à un test comparatif à quatre configurations
     (base ; +MNDWI ; +MNDWI+B11 ; +B11 seul), voir METHODOLOGY.md section "Intégration du
-    SWIR comme feature du Random Forest". Gain net sur les zones de sur-classification
-    ciblées (Kappa moyen 0,035 → 0,200, zones à Kappa nul 82/85 → 68/85) et sur la confusion
-    avec la cocoteraie en particulier (pixels cocoteraie classés à tort mangrove : 5,90 % →
-    2,17 %). **Nuance à connaître avant de considérer MNDWI comme strictement supérieur** :
-    B11 brut seul (sans MNDWI) obtient un Kappa global légèrement meilleur (0,4265 contre
-    0,4235) et un Kappa moyen par zone identique (0,2235, égal à la config combinant les
-    deux) ; MNDWI a été retenu plutôt que B11 brut pour son interprétabilité (indice publié
-    et nommé dans la littérature mangrove, cf. Xu 2006) plutôt que pour une supériorité
-    numérique stricte — un choix documenté, pas un résultat aveugle. Comme pour NDWI, gain
-    partiel : la majorité des zones de sur-classification restent mal classées malgré cet ajout.
+    SWIR comme feature du Random Forest". Retenu sur le critère de performance pure : la
+    config "+B11 seul" obtient le meilleur Kappa global des quatre (0,4265) et égale la
+    config combinée (+MNDWI+B11) sur le Kappa moyen par zone (0,2235, contre 0,2000 pour
+    MNDWI seul). B11 brut, une fois dans un modèle non linéaire comme Random Forest, capte
+    à lui seul l'essentiel de l'information SWIR utile sans passer par la normalisation en
+    ratio de MNDWI. Gain net sur les zones de sur-classification ciblées (Kappa moyen
+    0,035 → 0,2235, zones à Kappa nul 82/85 → 66/85) et sur la confusion avec la cocoteraie
+    en particulier (pixels cocoteraie classés à tort mangrove : 5,90 % → 2,48 %). Comme pour
+    NDWI, gain partiel : la majorité des zones de sur-classification restent mal classées
+    malgré cet ajout — voir METHODOLOGY.md pour le détail chiffré complet des 4 configurations.
 
     Args:
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER (B02, B03, B04, B08).
         swir_b11: np.ndarray (height, width) — bande B11 rééchantillonnée sur la même grille
-            que bands (voir core.preprocessing.resample_swir_bands()). Obligatoire : MNDWI
-            fait partie des features par défaut, pas d'une option silencieusement désactivée
-            en son absence (cf. la même logique que MissingBandError dans core/indices.py).
+            que bands (voir core.preprocessing.resample_swir_bands()). Obligatoire : B11 fait
+            partie des features par défaut, pas d'une option silencieusement désactivée en
+            son absence (cf. la même logique que MissingBandError dans core/indices.py).
     """
     bands = np.asarray(bands)
     if bands.shape[0] != len(BAND_ORDER):
@@ -174,7 +174,7 @@ def _build_features(bands, swir_b11):
         )
     if swir_b11 is None:
         raise ClassificationError(
-            "swir_b11 est requis : MNDWI fait partie des features par défaut du Random Forest "
+            "swir_b11 est requis : B11 fait partie des features par défaut du Random Forest "
             "(voir core.preprocessing.resample_swir_bands() pour l'obtenir sur la grille R10)."
         )
     swir_b11 = np.asarray(swir_b11)
@@ -187,19 +187,19 @@ def _build_features(bands, swir_b11):
     b02, b03, b04, b08 = (bands[i].ravel() for i in range(4))
     ndvi_values = ndvi(bands[3], bands[2]).ravel()
     ndwi_values = ndwi(bands[1], bands[3]).ravel()
-    mndwi_values = mndwi(bands[1], swir_b11).ravel()
+    b11_values = swir_b11.astype(np.float32).ravel()
 
     features = np.column_stack(
-        [b02, b03, b04, b08, ndvi_values, ndwi_values, mndwi_values]
+        [b02, b03, b04, b08, ndvi_values, ndwi_values, b11_values]
     ).astype(np.float32)
-    feature_names = [*BAND_ORDER, "NDVI", "NDWI", "MNDWI"]
+    feature_names = [*BAND_ORDER, "NDVI", "NDWI", "B11"]
     return features, feature_names
 
 
 def supervised_classification(
     bands, swir_b11, ground_truth_mask, polygon_ids, method="random_forest", k_folds=5, n_estimators=200
 ):
-    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + MNDWI.
+    """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + B11.
 
     Même protocole GroupKFold par polygone que core/band_discovery.py, mais avec un
     modèle réellement entraîné à chaque fold (contrairement au seuillage, sans
@@ -214,7 +214,7 @@ def supervised_classification(
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER (B02, B03, B04, B08) —
             voir core/preprocessing.stack_bands(bands, order=BAND_ORDER).
         swir_b11: np.ndarray (height, width) — bande B11 rééchantillonnée sur la même grille
-            que bands, voir core.preprocessing.resample_swir_bands(). Requis pour MNDWI, voir
+            que bands, voir core.preprocessing.resample_swir_bands(). Requis, voir
             _build_features().
         ground_truth_mask: ndarray binaire (height, width), mangrove=1, non-mangrove=0.
         polygon_ids: ndarray (height, width) d'identifiants de polygone (voir
