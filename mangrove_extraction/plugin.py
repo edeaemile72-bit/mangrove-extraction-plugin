@@ -1,4 +1,4 @@
-from qgis.PyQt.QtWidgets import QAction, QMessageBox
+from qgis.PyQt.QtWidgets import QAction
 
 
 class MangroveExtraction:
@@ -18,4 +18,9 @@ class MangroveExtraction:
             self.iface.removePluginRasterMenu(self.menu, action)
 
     def run(self):
-        QMessageBox.information(self.iface.mainWindow(), "Mangrove Extraction", "Plugin chargé")
+        # Import local (pas en tête de fichier) : ne pas payer le coût de construction du
+        # dialogue (widgets QGIS) tant que le menu n'a pas été cliqué.
+        from .ui.mangrove_dialog import MangroveDialog
+
+        dialog = MangroveDialog(self.iface, self.iface.mainWindow())
+        dialog.exec_()

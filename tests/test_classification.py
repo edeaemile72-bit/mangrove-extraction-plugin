@@ -11,6 +11,7 @@ from mangrove_extraction.core.classification import (
     ClassificationError,
     compare_classification_methods,
     find_optimal_threshold,
+    predict_raster,
     supervised_classification,
     threshold_classification,
 )
@@ -123,6 +124,27 @@ def test_supervised_classification_raises_without_swir_b11(band_stack, ground_tr
         supervised_classification(
             band_stack, None, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
         )
+
+
+def test_predict_raster_returns_full_scene_mask(band_stack, swir_b11, ground_truth_mask, polygon_ids):
+    result = supervised_classification(
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    predicted = predict_raster(result["model"], band_stack, swir_b11)
+
+    assert predicted.shape == ground_truth_mask.shape
+    assert predicted.dtype == np.uint8
+    assert set(np.unique(predicted)) <= {0, 1}
+
+
+def test_predict_raster_raises_on_missing_swir_b11(band_stack, swir_b11, ground_truth_mask, polygon_ids):
+    result = supervised_classification(
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    with pytest.raises(ClassificationError):
+        predict_raster(result["model"], band_stack, None)
 
 
 def test_compare_classification_methods_returns_structured_comparison(

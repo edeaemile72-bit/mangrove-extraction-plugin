@@ -283,6 +283,36 @@ def supervised_classification(
     }
 
 
+def predict_raster(model, bands, swir_b11):
+    """Applique un modèle déjà entraîné à une scène complète (pas seulement aux pixels de
+    vérité terrain), en reconstruisant exactement la même matrice de features que celle
+    utilisée pour l'entraîner.
+
+    Destiné à être appelé avec le modèle final retourné par supervised_classification()
+    (result["model"], déjà entraîné sur l'ensemble des pixels de vérité terrain), pour
+    produire un raster classifié sur toute l'emprise — c'est le pont utilisé par la couche
+    UI (voir mangrove_extraction/ui/controller.py) pour obtenir un résultat affichable dans
+    QGIS, sans dupliquer la construction des features ni toucher à _build_features() depuis
+    l'extérieur de ce module.
+
+    Args:
+        model: un estimateur scikit-learn déjà entraîné (typiquement
+            supervised_classification(...)["model"]), exposant predict().
+        bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER — voir _build_features().
+        swir_b11: np.ndarray (height, width) — voir _build_features(). Requis.
+
+    Returns:
+        np.ndarray uint8 (height, width) : 1 (mangrove) / 0 (non-mangrove).
+
+    Raises:
+        ClassificationError: mêmes validations de forme que _build_features() (bands
+            n'a pas 4 bandes, swir_b11 absent ou de forme incompatible).
+    """
+    features, _feature_names = _build_features(bands, swir_b11)
+    height, width = bands.shape[1], bands.shape[2]
+    return model.predict(features).astype(np.uint8).reshape(height, width)
+
+
 def compare_classification_methods(
     bands, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101, n_estimators=200
 ):

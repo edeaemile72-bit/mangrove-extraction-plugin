@@ -6,12 +6,16 @@ import numpy as np
 import pytest
 from rasterio.warp import Resampling
 
+import rasterio
+
 from mangrove_extraction.core.preprocessing import (
     AlignmentError,
     BandLoadError,
+    RasterWriteError,
     check_alignment,
     load_bands,
     resample_swir_bands,
+    save_classification_raster,
     stack_bands,
 )
 
@@ -128,3 +132,38 @@ def test_resample_swir_bands_method_choice_affects_result():
     # Le plus proche voisin duplique chaque pixel source en blocs de 2x2 (facteur 20m/10m) :
     # nombre de valeurs uniques nettement plus faible qu'en bilinéaire, qui lisse entre pixels.
     assert len(np.unique(b11_nearest)) < len(np.unique(b11_bilinear))
+
+
+def test_save_classification_raster_round_trips_on_reference_grid(tmp_path):
+    reference = load_bands({"B02": REFERENCE_RASTER})["B02"]
+    mask = np.zeros((reference["height"], reference["width"]), dtype=np.uint8)
+    mask[0, 0] = 1
+    output_path = str(tmp_path / "classification.tif")
+
+    returned_path = save_classification_raster(mask, REFERENCE_RASTER, output_path)
+
+    assert returned_path == output_path
+    with rasterio.open(output_path) as written:
+        assert written.crs == reference["crs"]
+        assert written.transform == reference["transform"]
+        assert written.width == reference["width"]
+        assert written.height == reference["height"]
+        assert written.count == 1
+        written_data = written.read(1)
+        np.testing.assert_array_equal(written_data, mask)
+
+
+def test_save_classification_raster_wrong_shape_raises_explicit_error(tmp_path):
+    mask = np.zeros((3, 3), dtype=np.uint8)
+    output_path = str(tmp_path / "classification.tif")
+
+    with pytest.raises(RasterWriteError):
+        save_classification_raster(mask, REFERENCE_RASTER, output_path)
+
+
+def test_save_classification_raster_unreadable_reference_raises_explicit_error(tmp_path):
+    mask = np.zeros((10, 10), dtype=np.uint8)
+    output_path = str(tmp_path / "classification.tif")
+
+    with pytest.raises(RasterWriteError):
+        save_classification_raster(mask, str(SUBSET_DIR / "fichier_inexistant.tif"), output_path)

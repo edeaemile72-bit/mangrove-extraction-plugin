@@ -42,6 +42,10 @@ class AlignmentError(Exception):
     """Les bandes fournies ne partagent pas la même grille (dimensions, CRS, transform)."""
 
 
+class RasterWriteError(Exception):
+    """Erreur lors de l'écriture d'un raster de sortie (ex. résultat de classification)."""
+
+
 def load_bands(band_paths):
     """Charge les bandes listées dans band_paths en tableaux numpy.
 
@@ -237,3 +241,67 @@ def resample_swir_bands(swir_band_paths, reference_raster_path, resampling=RESAM
         }
 
     return resampled
+
+
+def save_classification_raster(mask, reference_raster_path, output_path):
+    """Écrit un masque de classification en GeoTIFF sur la grille d'un raster de référence.
+
+    Symétrique de load_bands()/resample_swir_bands() : reprend le CRS, la transform et les
+    dimensions de reference_raster_path (typiquement l'une des bandes R10 utilisées pour la
+    classification) plutôt que de les redériver, garantissant que le fichier écrit reste
+    géoréférencé exactement comme les données d'entrée sans étape de reprojection propre.
+
+    Args:
+        mask: np.ndarray 2D (hauteur, largeur) — typiquement la sortie de
+            core.classification.predict_raster() (uint8, 1=mangrove, 0=non-mangrove).
+        reference_raster_path: chemin vers un raster dont la grille (CRS, transform,
+            dimensions) sert de référence pour le géoréférencement du fichier écrit.
+        output_path: chemin du fichier GeoTIFF à créer (écrasé s'il existe déjà).
+
+    Returns:
+        output_path (str), pour un enchaînement direct (ex. chargement dans QGIS).
+
+    Raises:
+        RasterWriteError: reference_raster_path illisible, mask de forme incompatible avec
+            la grille de référence, ou échec d'écriture (répertoire de sortie invalide,
+            permissions).
+    """
+    mask = np.asarray(mask)
+    if mask.ndim != 2:
+        raise RasterWriteError(f"mask doit être un tableau 2D (hauteur, largeur) ; forme reçue : {mask.shape}.")
+
+    try:
+        with rasterio.open(reference_raster_path) as ref:
+            ref_crs = ref.crs
+            ref_transform = ref.transform
+            ref_width = ref.width
+            ref_height = ref.height
+    except rasterio.errors.RasterioIOError as exc:
+        raise RasterWriteError(
+            f"Impossible d'ouvrir le raster de référence '{reference_raster_path}' ({exc})"
+        ) from exc
+
+    if mask.shape != (ref_height, ref_width):
+        raise RasterWriteError(
+            f"mask a la forme {mask.shape}, incompatible avec la grille de référence "
+            f"({ref_height}, {ref_width})."
+        )
+
+    try:
+        with rasterio.open(
+            output_path,
+            "w",
+            driver="GTiff",
+            height=ref_height,
+            width=ref_width,
+            count=1,
+            dtype=rasterio.uint8,
+            crs=ref_crs,
+            transform=ref_transform,
+            nodata=None,
+        ) as dst:
+            dst.write(mask.astype(np.uint8), 1)
+    except (rasterio.errors.RasterioIOError, OSError) as exc:
+        raise RasterWriteError(f"Échec d'écriture du raster '{output_path}' ({exc})") from exc
+
+    return output_path
