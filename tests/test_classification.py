@@ -4,9 +4,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from sklearn.model_selection import GroupKFold
 
-from mangrove_extraction.core.band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
+from mangrove_extraction.core.band_discovery import RANDOM_STATE, _stable_fold_assignment
 from mangrove_extraction.core.classification import (
     BAND_ORDER,
     ClassificationError,
@@ -93,15 +92,13 @@ def test_find_optimal_threshold_runs_and_returns_plausible_threshold(ndvi_array,
 def test_no_polygon_split_across_train_and_test_folds(ground_truth_mask, polygon_ids):
     """Reprend la vérification de non-fuite de tests/test_band_discovery.py, appliquée
     au découpage de folds construit par core.classification (_fold_splits), qui doit
-    utiliser le même protocole GroupKFold par polygone que core/band_discovery.py."""
+    utiliser le même protocole déterministe par polygone que core/band_discovery.py."""
     groups = polygon_ids.ravel()
-    mask = ground_truth_mask.ravel()
-    expanded = _expand_background_to_singleton_groups(groups)
+    fold_assignment = _stable_fold_assignment(groups, k_folds=5, salt=RANDOM_STATE)
 
-    splitter = GroupKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-    for train_idx, test_idx in splitter.split(mask, mask, expanded):
-        train_polygons = set(np.unique(groups[train_idx])) - {0}
-        test_polygons = set(np.unique(groups[test_idx])) - {0}
+    for fold in range(5):
+        train_polygons = set(np.unique(groups[fold_assignment != fold])) - {0}
+        test_polygons = set(np.unique(groups[fold_assignment == fold])) - {0}
         assert train_polygons.isdisjoint(test_polygons), "un même polygone apparaît en train ET en test"
 
 

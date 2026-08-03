@@ -4,7 +4,7 @@ Convertit des polygones digitalisés manuellement (champ CLASS_FIELD, valeurs
 1=mangrove / 0=non-mangrove) en masque raster binaire aligné pixel à pixel sur
 un raster de référence (typiquement une bande de sample_data/subset/), ainsi
 qu'un raster d'identifiants de polygone (voir rasterize_polygon_groups) utilisé
-par core/band_discovery.py pour un découpage k-fold par groupe (GroupKFold)
+par core/band_discovery.py pour un découpage k-fold déterministe par groupe
 plutôt que par pixel individuel. rasterize_error_zones() applique la même
 logique de rasterisation à un usage différent : des zones dessinées librement
 par un opérateur (pas la vérité terrain officielle), consommées par
@@ -157,8 +157,8 @@ def rasterize_polygon_groups(vector_path, reference_raster_path):
     autocorrélés spatialement (réflectance quasi identique) : les répartir
     indépendamment entre train et test d'un même fold surestimerait le pouvoir
     discriminant réel d'une formule (fuite de données). core/band_discovery.py
-    utilise ce raster de groupes avec GroupKFold pour garantir que tous les
-    pixels d'un même polygone restent dans le même fold.
+    utilise ce raster de groupes (via _stable_fold_assignment()) pour garantir
+    que tous les pixels d'un même polygone restent dans le même fold.
 
     Args:
         vector_path: voir rasterize_ground_truth().

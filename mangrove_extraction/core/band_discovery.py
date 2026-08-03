@@ -19,18 +19,23 @@ scientifique sur la meilleure combinaison de bandes. Voir METHODOLOGY.md.
 
 IMPORTANT — découpage des folds par polygone : si `groups` (identifiants de polygone,
 voir core/ground_truth.rasterize_polygon_groups()) est fourni, la validation croisée
-utilise GroupKFold pour garantir que tous les pixels d'un même polygone restent dans
-le même fold (sinon des pixels voisins fortement autocorrélés se retrouveraient à la
-fois en entraînement et en test, surestimant le score). Sans `groups`, la CV reste
-StratifiedKFold au pixel — à réserver aux masques synthétiques/tests mécaniques,
-jamais à une vraie vérité terrain polygonale. Voir METHODOLOGY.md.
+utilise un découpage déterministe par polygone (_stable_fold_assignment()) pour garantir
+que tous les pixels d'un même polygone restent dans le même fold (sinon des pixels
+voisins fortement autocorrélés se retrouveraient à la fois en entraînement et en test,
+surestimant le score) — ET que le fold d'un polygone déjà présent ne change jamais
+lorsque de nouveaux polygones sont ajoutés à la vérité terrain (propriété que ne garantit
+pas GroupKFold, utilisé jusqu'au 2026-08-03 : voir METHODOLOGY.md, section
+"Stabilisation du découpage k-fold"). Sans `groups`, la CV reste StratifiedKFold au
+pixel — à réserver aux masques synthétiques/tests mécaniques, jamais à une vraie vérité
+terrain polygonale. Voir METHODOLOGY.md.
 """
 
+import hashlib
 import itertools
 
 import numpy as np
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import GroupKFold, StratifiedKFold
+from sklearn.model_selection import StratifiedKFold
 
 from .indices import ndvi, ndwi
 
@@ -161,25 +166,72 @@ def evaluate_formula(formula_result, ground_truth_mask):
     }
 
 
-def _expand_background_to_singleton_groups(groups):
-    """Donne un identifiant de groupe unique à chaque pixel hors polygone (groups == 0).
-
-    rasterize_polygon_groups() renvoie 0 pour tout pixel hors de tout polygone
-    digitalisé (arrière-plan). Sans ce traitement, GroupKFold traiterait la totalité
-    de cet arrière-plan comme un seul groupe géant (bloc entier assigné à un unique
-    fold), alors que la contrainte de regroupement ne doit s'appliquer qu'aux pixels
-    d'un même polygone. Chaque pixel d'arrière-plan devient donc son propre groupe
-    singleton, ce qui laisse GroupKFold le répartir librement entre folds, comme le
-    ferait un k-fold au pixel — la contrainte de groupe ne joue que là où elle a un
-    sens (à l'intérieur d'un polygone).
+def _stable_hash(key, salt):
+    """Hachage déterministe (SHA-256) d'une clé de chaîne, stable entre machines, sessions et
+    versions de Python — contrairement à hash() intégré, dont la randomisation par défaut sur
+    les chaînes (PYTHONHASHSEED) rendrait un découpage basé dessus irreproductible d'une session
+    à l'autre sans fixer explicitement une variable d'environnement.
     """
-    groups = np.asarray(groups).ravel().copy()
-    background = groups == 0
-    n_background = int(background.sum())
-    if n_background:
-        next_id = int(groups.max()) + 1
-        groups[background] = np.arange(next_id, next_id + n_background)
-    return groups
+    digest = hashlib.sha256(f"{salt}:{key}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def _stable_fold_assignment(groups, k_folds, salt=RANDOM_STATE):
+    """Assigne chaque pixel à un fold (0..k_folds-1) de façon déterministe et stable par polygone.
+
+    Contrairement à GroupKFold (utilisé jusqu'au 2026-08-03), le fold d'un polygone déjà présent
+    ne change JAMAIS lorsque de nouveaux polygones sont ajoutés à la vérité terrain : l'assignation
+    d'un pixel dépend uniquement de l'identité du polygone auquel il appartient (ou, pour les
+    pixels hors de tout polygone, de sa position dans la grille aplatie), jamais de l'ensemble des
+    groupes présents au moment du calcul. GroupKFold, à l'inverse, recompose sa répartition en
+    blocs pour l'ensemble des groupes dès que leur nombre change — un enrichissement incrémental
+    de la vérité terrain pouvait donc faire changer le score d'une zone non concernée par l'ajout,
+    par le seul effet du réagencement (voir METHODOLOGY.md, section "Stabilisation du découpage
+    k-fold", pour le cas concret qui a motivé cette correction : 5 zones de sur-classification
+    changeaient de score entre deux états de vérité terrain sans que leur contenu propre n'ait
+    changé).
+
+    Les pixels hors de tout polygone (groups == 0, arrière-plan) reçoivent chacun un fold
+    déterminé par leur propre position dans le tableau aplati — stable tant que la grille de
+    référence (transform, dimensions) ne change pas, ce qui est le cas pour un même sous-extrait
+    entre deux sessions.
+
+    Args:
+        groups: ndarray d'identifiants de polygone (voir
+            core/ground_truth.rasterize_polygon_groups()), aplati ou non.
+        k_folds: nombre de folds.
+        salt: graine du hachage ; RANDOM_STATE par défaut pour rester comparable aux résultats
+            précédents utilisant la même constante.
+
+    Returns:
+        np.ndarray (n_pixels,) d'entiers dans [0, k_folds).
+    """
+    groups = np.asarray(groups).ravel().astype(np.int64)
+    fold_assignment = np.empty(groups.shape[0], dtype=np.int64)
+
+    unique_polygon_ids = np.unique(groups[groups > 0])
+    fold_by_polygon = {
+        int(polygon_id): _stable_hash(f"poly:{polygon_id}", salt) % k_folds
+        for polygon_id in unique_polygon_ids
+    }
+    for polygon_id, fold in fold_by_polygon.items():
+        fold_assignment[groups == polygon_id] = fold
+
+    background_indices = np.where(groups == 0)[0]
+    for pixel_index in background_indices:
+        fold_assignment[pixel_index] = _stable_hash(f"bg:{pixel_index}", salt) % k_folds
+
+    return fold_assignment
+
+
+def _splits_from_fold_assignment(fold_assignment, k_folds):
+    """Convertit un tableau d'assignation de fold (voir _stable_fold_assignment()) en liste de
+    (train_idx, test_idx), même forme de sortie que sklearn's Splitter.split()."""
+    all_indices = np.arange(fold_assignment.shape[0])
+    return [
+        (all_indices[fold_assignment != fold], all_indices[fold_assignment == fold])
+        for fold in range(k_folds)
+    ]
 
 
 def _cv_evaluate(formula_result, ground_truth_mask, k_folds, groups=None, random_state=RANDOM_STATE):
@@ -191,18 +243,19 @@ def _cv_evaluate(formula_result, ground_truth_mask, k_folds, groups=None, random
     vérité terrain unique) qu'un score unique calculé sur l'ensemble des pixels.
 
     Si `groups` est fourni (identifiants de polygone, voir
-    core/ground_truth.rasterize_polygon_groups()), utilise GroupKFold : tous les pixels
-    d'un même polygone restent dans le même fold, ce qui évite qu'une même zone
-    spatialement autocorrélée soit à la fois en entraînement et en test. Sans `groups`,
-    utilise StratifiedKFold au pixel (à réserver aux masques synthétiques de test).
+    core/ground_truth.rasterize_polygon_groups()), utilise un découpage déterministe par
+    polygone (_stable_fold_assignment()) : tous les pixels d'un même polygone restent dans
+    le même fold, ce qui évite qu'une même zone spatialement autocorrélée soit à la fois en
+    entraînement et en test — et le fold de chaque polygone reste stable d'un appel à
+    l'autre, y compris quand la vérité terrain évolue. Sans `groups`, utilise StratifiedKFold
+    au pixel (à réserver aux masques synthétiques de test).
     """
     formula_result = np.asarray(formula_result).ravel()
     mask = np.asarray(ground_truth_mask).ravel().astype(int)
 
     if groups is not None:
-        groups = _expand_background_to_singleton_groups(groups)
-        splitter = GroupKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
-        splits = splitter.split(formula_result, mask, groups)
+        fold_assignment = _stable_fold_assignment(groups, k_folds, salt=random_state)
+        splits = _splits_from_fold_assignment(fold_assignment, k_folds)
     else:
         splitter = StratifiedKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
         splits = splitter.split(formula_result, mask)
@@ -234,8 +287,9 @@ def find_best_combination(bands, ground_truth_mask, k_folds=5, groups=None):
         k_folds: nombre de folds de la validation croisée.
         groups: identifiants de polygone (même forme que ground_truth_mask, voir
             core/ground_truth.rasterize_polygon_groups()), optionnel. Si fourni,
-            la CV est un GroupKFold par polygone (recommandé pour toute vraie vérité
-            terrain polygonale) ; sinon, StratifiedKFold au pixel.
+            la CV utilise un découpage déterministe par polygone (recommandé pour
+            toute vraie vérité terrain polygonale, voir _stable_fold_assignment())
+            ; sinon, StratifiedKFold au pixel.
 
     Returns:
         dict {"best": {...}, "ranking": [...] (trié par score_mean décroissant),

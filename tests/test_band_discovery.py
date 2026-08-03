@@ -10,8 +10,9 @@ Deux familles de tests :
 
 2. Tests avec la VRAIE vérité terrain digitalisée (sample_data/ground_truth/,
    rasterisée via core.ground_truth) et le découpage k-fold PAR POLYGONE
-   (GroupKFold, voir core/band_discovery._cv_evaluate) : ce sont ces tests qui
-   valident le protocole utilisé pour les résultats cités dans METHODOLOGY.md.
+   (déterministe, voir core/band_discovery._cv_evaluate et _stable_fold_assignment)
+   : ce sont ces tests qui valident le protocole utilisé pour les résultats
+   cités dans METHODOLOGY.md.
 """
 
 from pathlib import Path
@@ -22,7 +23,7 @@ import pytest
 from mangrove_extraction.core.band_discovery import (
     RANDOM_STATE,
     BandDiscoveryError,
-    _expand_background_to_singleton_groups,
+    _stable_fold_assignment,
     compare_to_baseline,
     find_best_combination,
     generate_candidate_formulas,
@@ -135,7 +136,7 @@ def test_find_best_combination_raises_when_no_candidates_available():
         find_best_combination(single_band, np.zeros((1, 1), dtype=np.uint8))
 
 
-# --- Tests avec la vraie vérité terrain et le découpage par polygone (GroupKFold) ---
+# --- Tests avec la vraie vérité terrain et le découpage déterministe par polygone ---
 
 
 @pytest.fixture(scope="module")
@@ -148,19 +149,48 @@ def real_ground_truth_groups():
     return rasterize_polygon_groups(VECTOR_PATH, BAND_PATHS["B02"])
 
 
-def test_group_kfold_never_splits_a_polygon_across_train_and_test(real_ground_truth_groups):
-    """Vérifie la propriété centrale de la correction : aucun polygone ne doit se
-    retrouver à la fois dans le train et le test d'un même fold."""
-    from sklearn.model_selection import GroupKFold
-
+def test_stable_fold_assignment_never_splits_a_polygon_across_train_and_test(real_ground_truth_groups):
+    """Vérifie la propriété centrale de la correction d'origine (fuite de données) : aucun
+    polygone ne doit se retrouver à la fois dans le train et le test d'un même fold."""
     groups = real_ground_truth_groups.ravel()
-    expanded = _expand_background_to_singleton_groups(groups)
+    fold_assignment = _stable_fold_assignment(groups, k_folds=5, salt=RANDOM_STATE)
 
-    splitter = GroupKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-    for train_idx, test_idx in splitter.split(np.zeros_like(expanded), groups=expanded):
-        train_polygons = set(np.unique(groups[train_idx])) - {0}
-        test_polygons = set(np.unique(groups[test_idx])) - {0}
+    for fold in range(5):
+        train_polygons = set(np.unique(groups[fold_assignment != fold])) - {0}
+        test_polygons = set(np.unique(groups[fold_assignment == fold])) - {0}
         assert train_polygons.isdisjoint(test_polygons), "un même polygone apparaît en train ET en test"
+
+
+def test_stable_fold_assignment_unaffected_by_adding_new_polygons(real_ground_truth_groups):
+    """Vérifie la propriété qui motive le découpage déterministe (voir METHODOLOGY.md,
+    section "Stabilisation du découpage k-fold") : le fold d'un polygone déjà présent ne
+    doit JAMAIS changer quand de nouveaux polygones sont ajoutés à la vérité terrain —
+    contrairement à GroupKFold, dont la répartition dépendait de l'ensemble des groupes
+    présents. Simulé ici en retirant un sous-ensemble de polygones de la vérité terrain
+    réelle plutôt qu'en rejouant un historique git."""
+    groups_full = real_ground_truth_groups.ravel()
+    all_polygon_ids = np.unique(groups_full[groups_full > 0])
+
+    # Sous-ensemble simulant un état "avant digitalisation" : on retire arbitrairement
+    # le dernier tiers des polygones (par id, donc par ordre de digitalisation).
+    cutoff = all_polygon_ids[: len(all_polygon_ids) * 2 // 3][-1]
+    groups_subset = np.where(groups_full <= cutoff, groups_full, 0)
+
+    fold_full = _stable_fold_assignment(groups_full, k_folds=5, salt=RANDOM_STATE)
+    fold_subset = _stable_fold_assignment(groups_subset, k_folds=5, salt=RANDOM_STATE)
+
+    common_polygon_ids = np.unique(groups_subset[groups_subset > 0])
+    assert len(common_polygon_ids) > 0
+
+    for polygon_id in common_polygon_ids:
+        fold_in_full = fold_full[groups_full == polygon_id]
+        fold_in_subset = fold_subset[groups_subset == polygon_id]
+        assert np.all(fold_in_full == fold_in_full[0]), "un polygone doit être entièrement dans un seul fold"
+        assert np.all(fold_in_subset == fold_in_subset[0]), "un polygone doit être entièrement dans un seul fold"
+        assert fold_in_full[0] == fold_in_subset[0], (
+            f"le fold du polygone {polygon_id} a changé entre les deux états de vérité terrain "
+            f"({fold_in_subset[0]} -> {fold_in_full[0]}) alors que ce polygone n'a pas changé"
+        )
 
 
 def test_find_best_combination_with_real_ground_truth_and_polygon_groups(

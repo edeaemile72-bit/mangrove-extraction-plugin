@@ -12,21 +12,22 @@ données.
 Module pur Python (numpy + scikit-learn + rasterio pour les métadonnées),
 aucune dépendance à qgis.core / qgis.gui.
 
-IMPORTANT — même protocole GroupKFold que core/band_discovery.py : toute
+IMPORTANT — même protocole de validation croisée que core/band_discovery.py : toute
 évaluation par validation croisée ici réutilise le même identifiant de
 polygone (`polygon_ids`, voir core/ground_truth.rasterize_polygon_groups()),
 la même graine (RANDOM_STATE importée de core.band_discovery) et le même
-traitement de l'arrière-plan (_expand_background_to_singleton_groups) que
-core/band_discovery.py, pour ne pas réintroduire de fuite de données et pour
-que les scores restent comparables entre modules. Voir METHODOLOGY.md.
+découpage déterministe par polygone (_stable_fold_assignment(), voir
+core/band_discovery.py) que core/band_discovery.py, pour ne pas réintroduire
+de fuite de données, pour que les scores restent comparables entre modules,
+et pour que le fold d'un polygone reste stable même quand la vérité terrain
+évolue (voir METHODOLOGY.md, section "Stabilisation du découpage k-fold").
 """
 
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
-from sklearn.model_selection import GroupKFold
 
-from .band_discovery import RANDOM_STATE, _expand_background_to_singleton_groups
+from .band_discovery import RANDOM_STATE, _splits_from_fold_assignment, _stable_fold_assignment
 from .indices import ndvi, ndwi
 
 # Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
@@ -58,11 +59,13 @@ def threshold_classification(index_array, threshold):
 
 
 def _fold_splits(ground_truth_mask, polygon_ids, k_folds, random_state=RANDOM_STATE):
-    """Découpage GroupKFold par polygone, identique en principe à celui de core/band_discovery.py."""
+    """Découpage déterministe par polygone, identique à celui de core/band_discovery.py
+    (_stable_fold_assignment()) : le fold de chaque polygone est stable d'un appel à l'autre,
+    y compris quand la vérité terrain évolue (voir METHODOLOGY.md)."""
     mask = np.asarray(ground_truth_mask).ravel().astype(int)
-    groups = _expand_background_to_singleton_groups(np.asarray(polygon_ids).ravel())
-    splitter = GroupKFold(n_splits=k_folds, shuffle=True, random_state=random_state)
-    return mask, groups, list(splitter.split(mask, mask, groups))
+    groups = np.asarray(polygon_ids).ravel()
+    fold_assignment = _stable_fold_assignment(groups, k_folds, salt=random_state)
+    return mask, groups, _splits_from_fold_assignment(fold_assignment, k_folds)
 
 
 def _fold_metrics(y_true, y_pred):
@@ -74,11 +77,11 @@ def _fold_metrics(y_true, y_pred):
 
 
 def find_optimal_threshold(index_array, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101):
-    """Détermine le seuil d'indice optimal par validation croisée GroupKFold par polygone.
+    """Détermine le seuil d'indice optimal par validation croisée déterministe par polygone.
 
     Teste une grille de `n_thresholds` seuils candidats (répartis linéairement sur
     l'étendue observée de `index_array`) ; pour chacun, calcule le Kappa de Cohen moyen
-    sur les folds de test du même découpage GroupKFold par polygone que
+    sur les folds de test du même découpage déterministe par polygone que
     core/band_discovery.py (aucun seuil n'est "entraîné" — comme les formules de
     band_discovery.py, un seuillage n'a pas de paramètre appris à partir des données
     d'entraînement, seule la moyenne inter-fold est calculée, exactement comme
@@ -201,7 +204,7 @@ def supervised_classification(
 ):
     """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + B11.
 
-    Même protocole GroupKFold par polygone que core/band_discovery.py, mais avec un
+    Même protocole déterministe par polygone que core/band_discovery.py, mais avec un
     modèle réellement entraîné à chaque fold (contrairement au seuillage, sans
     paramètre appris) : pour chaque fold, le modèle est entraîné sur les pixels
     d'entraînement puis évalué sur les pixels de test tenus à l'écart.
@@ -273,7 +276,7 @@ def supervised_classification(
 def compare_classification_methods(
     bands, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101, n_estimators=200
 ):
-    """Compare le seuillage NDVI optimal au Random Forest, sur le même protocole GroupKFold.
+    """Compare le seuillage NDVI optimal au Random Forest, sur le même protocole de validation croisée.
 
     Args:
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER — voir
