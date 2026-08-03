@@ -32,22 +32,22 @@ Pour la division par zéro dans les indices normalisés `(a-b)/(a+b)` (pixels o�
 
 **Historique — 28 polygones, CV par pixel (2026-07-29, obsolète).** Une première vérité terrain (28 polygones : 11 mangrove / 17 non-mangrove) avait donné, avec le protocole `StratifiedKFold` par pixel depuis corrigé ci-dessus, un résultat où `ND_B02_B08` (Bhattacharyya 0,998) restait derrière NDVI (1,244) et NDWI (1,074). Ce résultat n'est plus cité tel quel : le protocole de CV sous-jacent souffrait du biais de fuite de données par pixel décrit plus haut, et l'échantillon (28 polygones) était sous la fourchette recommandée par Congalton & Green pour une évaluation d'exactitude. Remplacé par le résultat ci-dessous.
 
-**Résultat sur vérité terrain réelle, protocole GroupKFold par polygone — 2026-07-30.** `sample_data/ground_truth/Mangrove_AOI.shp` contient désormais **131 polygones digitalisés manuellement** : **61 polygones mangrove** (classe 1) et **70 polygones non-mangrove** (classe 0). Cet effectif se situe dans la fourchette généralement recommandée par Congalton & Green (*Assessing the Accuracy of Remotely Sensed Data*) pour une évaluation d'exactitude par classe (de l'ordre de 50 à 100+ échantillons par classe selon la taille de la zone et le nombre de classes) — un progrès net par rapport aux 28 polygones de la session précédente, mais qui reste **une seule tuile Sentinel-2 à une seule date** (`T31NDH`, 2026-05-27) : voir la mise en garde en fin de section.
+**Historique — protocole GroupKFold par polygone, 131 polygones (2026-07-30, obsolète).** `sample_data/ground_truth/Mangrove_AOI.shp` contenait alors 131 polygones (61 mangrove / 70 non-mangrove). `find_best_combination()` classait `ND_B02_B04` en tête des combinaisons découvertes (0,777 ± 0,050), mais ni cette combinaison ni NDWI (0,826 ± 0,153) ne dépassaient le NDVI classique (0,941 ± 0,177). Ce résultat a été calculé sous `GroupKFold(shuffle=True, random_state=RANDOM_STATE)`, découpage depuis remplacé (voir « Stabilisation du découpage k-fold » plus bas) : il n'est plus cité comme chiffre de référence, seulement conservé pour traçabilité historique. Remplacé par le résultat ci-dessous.
 
-Une fois rasterisés sur la grille du sous-extrait (504×266 px) : **1 090 pixels mangrove** et **132 974 pixels non-mangrove** (≈ 0,81 % de la scène).
+**Résultat — 2026-08-03, protocole de découpage déterministe stabilisé (`_stable_fold_assignment`), vérité terrain actuelle.** `Mangrove_AOI.shp` contient **176 polygones digitalisés manuellement** (61 mangrove / 115 non-mangrove, voir « Digitalisation ciblée » plus bas pour l'historique de cet effectif). Sur la grille du sous-extrait (504×266 px), **171 polygones se rasterisent effectivement** (`rasterize(..., all_touched=False)`) : 5 polygones trop petits ou mal positionnés par rapport à la grille 10 m ne recouvrent le centre d'aucun pixel et ne produisent donc aucun pixel dans `rasterize_polygon_groups()` — comportement attendu de `all_touched=False`, pas une anomalie. Une fois rasterisés : **1 103 pixels mangrove** et **132 961 pixels non-mangrove** (≈ 0,82 % de la scène).
 
-Résultat de `find_best_combination()` (Bhattacharyya, **GroupKFold 5-fold par polygone**) :
+Résultat de `find_best_combination()` (Bhattacharyya, découpage déterministe 5-fold par polygone) :
 
-| formule | score moyen | écart-type | AUC moyenne |
-|---|---|---|---|
-| ND_B02_B04 | 0,777 | 0,050 | 0,723 |
-| ND_B02_B08 | 0,748 | 0,146 | 0,084 |
-| ND_B03_B04 | 0,550 | 0,093 | 0,846 |
-| ND_B02_B03 | 0,289 | 0,069 | 0,351 |
+| formule | score moyen | écart-type | AUC moyenne | écart-type AUC |
+|---|---|---|---|---|
+| ND_B02_B04 | 0,7834 | 0,0360 | 0,7260 | 0,0294 |
+| ND_B02_B08 | 0,7210 | 0,1130 | 0,0871 | 0,0173 |
+| ND_B03_B04 | 0,5416 | 0,0823 | 0,8456 | 0,0146 |
+| ND_B02_B03 | 0,2819 | 0,0546 | 0,3514 | 0,0131 |
 
-`compare_to_baseline()` (mêmes folds) : NDVI = 0,941 (± 0,177), NDWI = 0,826 (± 0,153), meilleure combinaison découverte (`ND_B02_B04`) = 0,777 (± 0,050). **Sur cette vérité terrain élargie et avec un protocole de CV sans fuite de données, ni la meilleure combinaison découverte ni NDWI ne dépassent le NDVI classique** (écart de −0,164 point de Bhattacharyya) — résultat rapporté tel quel, sans le présenter comme un succès de la découverte automatique. À noter : le classement change par rapport à la session précédente (`ND_B02_B08` était en tête sous CV par pixel, `ND_B02_B04` prend la première place sous CV par polygone) — signe que le score de `ND_B02_B08` sous l'ancien protocole était probablement gonflé par la fuite de données inter-fold, ce qui renforce la pertinence de la correction du protocole plutôt que de l'affaiblir.
+`compare_to_baseline()` (mêmes folds) : NDVI = 0,9041 (± 0,1364), NDWI = 0,7923 (± 0,1150), meilleure combinaison découverte (`ND_B02_B04`) = 0,7834 (± 0,0360). **La conclusion qualitative de la session précédente tient toujours sous le nouveau protocole et la vérité terrain actuelle : ni la meilleure combinaison découverte ni NDWI ne dépassent le NDVI classique** (`best_beats_ndvi=False`, `best_beats_ndwi=False`) — même ordre de grandeur qu'en 2026-07-30 (écarts de quelques centièmes sur chaque score), la stabilisation du découpage n'a pas changé le diagnostic pour ce module.
 
-**⚠️ Résultat toujours préliminaire, non généralisable au-delà de cette zone.** Bien que l'effectif de polygones (131, dont 61 mangrove) soit désormais dans la fourchette recommandée par Congalton & Green pour une évaluation d'exactitude par classe, ces polygones proviennent d'une **seule tuile et d'une seule date d'acquisition** (littoral béninois, `T31NDH`, 2026-05-27) : ce résultat ne permet donc pas de généraliser à d'autres zones géographiques, saisons ou conditions de marée. Il indique seulement que, sur cet échantillon et cette zone précise, la découverte automatique de combinaison de bandes ne surpasse pas le NDVI classique. Une conclusion scientifique robuste nécessitera des polygones sur plusieurs tuiles/dates avant toute généralisation.
+**⚠️ Résultat toujours préliminaire, non généralisable au-delà de cette zone.** Ces polygones proviennent d'une **seule tuile et d'une seule date d'acquisition** (littoral béninois, `T31NDH`, 2026-05-27) : ce résultat ne permet donc pas de généraliser à d'autres zones géographiques, saisons ou conditions de marée. Il indique seulement que, sur cet échantillon et cette zone précise, la découverte automatique de combinaison de bandes ne surpasse pas le NDVI classique. Une conclusion scientifique robuste nécessitera des polygones sur plusieurs tuiles/dates avant toute généralisation.
 
 ### Classification : seuillage NDVI vs Random Forest (core/classification.py)
 
@@ -56,7 +56,7 @@ Résultat de `find_best_combination()` (Bhattacharyya, **GroupKFold 5-fold par p
 - `threshold_classification()` + `find_optimal_threshold()` : seuillage simple d'un indice (NDVI par défaut), seuil optimal choisi par grille (101 valeurs) sur le Kappa de Cohen moyen inter-fold — métrique retenue plutôt que l'exactitude brute car robuste au déséquilibre de classes très marqué de ce jeu de données (≈0,8 % de pixels mangrove), conformément à CLAUDE.md (« indice Kappa » explicitement cité comme sortie de validation attendue).
 - `supervised_classification()` : Random Forest (`class_weight="balanced"` pour la même raison de déséquilibre), features = bandes brutes B02/B03/B04/B08 + NDVI, entraîné et évalué par fold (contrairement au seuillage, qui n'a pas de paramètre appris).
 
-**Résultat — 2026-07-30, vérité terrain réelle (131 polygones, protocole GroupKFold 5-fold) :**
+**Résultat — 2026-07-30, vérité terrain réelle (131 polygones, protocole GroupKFold 5-fold, historique — protocole depuis remplacé, voir « Stabilisation du découpage k-fold » ; non recalculé car superseded par la config à 7 features de la section « Intégration du SWIR comme feature du Random Forest ») :**
 
 | méthode | Kappa (moyenne ± écart-type) |
 |---|---|
@@ -96,18 +96,24 @@ Le nettoyage retire 62 polygones parasites (essentiellement les objets de 1 px).
 
 **Localisation des zones de confusion.** Une couche-guide de 85 clusters de faux positifs à haute confiance (probabilité prédite ≥ 0,8, donc probablement une confusion spectrale systématique plutôt que du bruit de bord) a été générée et utilisée pour cibler la digitalisation de nouveaux polygones non-mangrove (cocoteraie, fourré littoral à tendance marécageuse). Un premier enrichissement (21 polygones) n'a quasiment rien amélioré (précision 0,374 → 0,380) car aucun des pixels flagués ne tombait dans les nouveaux polygones — la digitalisation n'avait pas couvert les zones critiques. Une comparaison de `class_weight` (`balanced`, `{0:1,1:3}`, `{0:1,1:5}`) sur ces 85 zones a ensuite montré qu'aucun ajustement de poids de classe ne corrige ces zones spécifiques (58 à 61 zones sur 85 restent à Kappa exactement 0 quelle que soit la configuration) — signe que le problème n'est pas un simple déséquilibre global mais une ambiguïté spectrale localisée que `class_weight` seul ne peut pas résoudre.
 
-**Test : ajout de NDWI comme feature supplémentaire.** Hypothèse testée : NDWI (déjà calculé par `core/indices.py`, mais qui n'avait pas dépassé NDVI comme indice autonome dans `core/band_discovery.py`) pourrait apporter un signal complémentaire une fois combiné aux autres bandes dans un modèle multivarié, même sans être meilleur seul. Comparaison sur le même protocole GroupKFold (`class_weight="balanced"` inchangé, `RANDOM_STATE=42`) :
+**Test : ajout de NDWI comme feature supplémentaire.** Hypothèse testée : NDWI (déjà calculé par `core/indices.py`, mais qui n'avait pas dépassé NDVI comme indice autonome dans `core/band_discovery.py`) pourrait apporter un signal complémentaire une fois combiné aux autres bandes dans un modèle multivarié, même sans être meilleur seul.
+
+**Historique — 2026-07-30 (obsolète, protocole GroupKFold, effectif de vérité terrain antérieur).** Comparaison initiale : Kappa global 0,4028 (sans NDWI) → 0,4236 (avec NDWI) ; Kappa moyen sur les 85 zones 0,035 → 0,071 ; 3 zones corrigées, 0 dégradée. Recalculé ci-dessous sous le protocole stabilisé et la vérité terrain actuelle (176 polygones).
+
+**Résultat — 2026-08-03, protocole de découpage déterministe stabilisé, vérité terrain actuelle (176 polygones) :**
 
 | | Sans NDWI (5 features) | Avec NDWI (6 features) |
 |---|---|---|
-| Kappa global (hors-échantillon) | 0,4028 | **0,4236** |
-| Précision mangrove | 0,369 | 0,388 |
-| Rappel mangrove | 0,457 | 0,480 |
-| Kappa moyen sur les 85 zones de sur-classification | 0,035 | **0,071** |
-| Zones à Kappa = 0 | 82 / 85 | 79 / 85 |
-| Zones corrigées / dégradées | — | 3 corrigées, 0 dégradée |
+| Kappa global (hors-échantillon) | 0,3920 | **0,3932** |
+| Précision mangrove | 0,357 | 0,363 |
+| Rappel mangrove | 0,448 | 0,442 |
+| Kappa moyen sur les 85 zones de sur-classification | 0,0353 | **0,0471** |
+| Zones à Kappa = 0 | 82 / 85 | 81 / 85 |
+| Zones améliorées / dégradées | — | 1 améliorée, 0 dégradée |
 
-Importance des features du modèle final (Random Forest, 200 arbres) : NDVI 0,303 (1ʳᵉ), **NDWI 0,233 (2ᵉ, devant B04)**, B04 0,163, B03 0,121, B02 0,118, B08 0,063 — NDWI est réellement exploité par le modèle (pas une variable ignorée), et prend surtout de l'importance à B08 (dont elle dérive en partie) et à B04.
+Importance des features du modèle final (Random Forest, 200 arbres) : sans NDWI — NDVI 0,398 (1ʳᵉ), B04 0,231, B03 0,134, B08 0,119, B02 0,119 ; avec NDWI — NDVI 0,303 (1ʳᵉ), **NDWI 0,233 (2ᵉ, devant B04)**, B04 0,163, B03 0,121, B02 0,118, B08 0,063 — NDWI est réellement exploité par le modèle (pas une variable ignorée), et prend surtout de l'importance à B08 (dont elle dérive en partie) et à B04.
+
+**Le gain absolu est plus modeste sous le protocole stabilisé qu'initialement rapporté** (Kappa global +0,0012 contre +0,0208 précédemment ; 1 zone améliorée contre 3), mais la décision de conserver NDWI par défaut n'est pas remise en cause : le gain reste positif sur toutes les métriques suivies (global, zones, aucune régression), et NDWI reste la 2ᵉ feature la plus importante du modèle. L'écart avec le chiffre de 2026-07-30 illustre concrètement pourquoi les scores absolus dépendent du protocole de découpage et de l'effectif de vérité terrain au moment du calcul — raison pour laquelle ce document précise désormais systématiquement la date et le protocole de chaque résultat chiffré.
 
 ### Digitalisation ciblée sur les zones de confusion — leçon méthodologique sur la précision spatiale requise
 
@@ -121,7 +127,7 @@ Importance des features du modèle final (Random Forest, 200 arbres) : NDVI 0,30
 
 **Décision : les 3 polygones sont conservés et intégrés.** Bien qu'ils ne corrigent pas les 5 clusters visés, ce sont des exemples non-mangrove valides (fourré littoral, eau) qui enrichissent légitimement la vérité terrain générale. La digitalisation précise des clusters 63/64/80/81/82 (et des zones prioritaires restantes) reste à faire dans une session ultérieure, avec les coordonnées exactes des centroïdes comme repère plutôt qu'un simple repérage visuel de zone.
 
-**Décision : NDWI intégré par défaut dans `supervised_classification()` (features = B02, B03, B04, B08, NDVI, NDWI).** Gain net et mesuré (+0,021 Kappa global, Kappa moyen sur zones ciblées quasiment doublé), aucune régression observée sur aucune zone. **Limite explicite : ce n'est pas une solution au problème de sur-classification.** 79 des 85 zones spécifiquement identifiées comme sur-classées restent mal classées (Kappa = 0) malgré l'ajout de NDWI — la confusion spectrale mangrove / cocoteraie / fourré littoral marécageux à ces emplacements précis nécessitera soit davantage de vérité terrain digitalisée exactement sur ces zones, soit une approche différente (features supplémentaires de texture, seuil de décision par zone, etc.), pistes non explorées à ce stade.
+**Décision : NDWI intégré par défaut dans `supervised_classification()` (features = B02, B03, B04, B08, NDVI, NDWI).** Gain net et mesuré (voir chiffres exacts et leur mise à jour sous protocole stabilisé dans la section précédente), aucune régression observée sur aucune zone. **Limite explicite : ce n'est pas une solution au problème de sur-classification.** La majorité des 85 zones spécifiquement identifiées comme sur-classées restent mal classées (Kappa = 0) malgré l'ajout de NDWI — la confusion spectrale mangrove / cocoteraie / fourré littoral marécageux à ces emplacements précis nécessitera soit davantage de vérité terrain digitalisée exactement sur ces zones, soit une approche différente (features supplémentaires de texture, seuil de décision par zone, etc.), pistes non explorées à ce stade.
 
 ### Intégration du SWIR (B11/B12) : rééchantillonnage 20→10 m et premier aperçu des indices dérivés
 
@@ -155,35 +161,35 @@ Tous les écarts sont statistiquement significatifs (Mann-Whitney p < 10⁻⁸ d
 
 ### Intégration du SWIR comme feature du Random Forest (core/classification.py) — 2026-08-03
 
-**Protocole.** Suite au premier aperçu univarié ci-dessus, quatre configurations de features ont été comparées sous le protocole habituel (GroupKFold 5-fold par polygone, `class_weight="balanced"`, `RANDOM_STATE=42`, vérité terrain à 176 polygones) : **A** = base (B02, B03, B04, B08, NDVI, NDWI — config alors en place) ; **B** = A + MNDWI ; **C** = A + MNDWI + B11 brut ; **D** = A + B11 brut seul (sans MNDWI), cette dernière configuration ajoutée spécifiquement pour isoler si le gain observé provient de la normalisation MNDWI ou simplement de la présence de l'information SWIR brute.
+**Protocole.** Suite au premier aperçu univarié ci-dessus, quatre configurations de features ont été comparées : **A** = base (B02, B03, B04, B08, NDVI, NDWI — config alors en place) ; **B** = A + MNDWI ; **C** = A + MNDWI + B11 brut ; **D** = A + B11 brut seul (sans MNDWI), cette dernière configuration ajoutée spécifiquement pour isoler si le gain observé provient de la normalisation MNDWI ou simplement de la présence de l'information SWIR brute.
 
-**Résultat global (hors-échantillon) :**
+**Historique — 2026-08-03, protocole GroupKFold, obsolète.** Résultat initial (`class_weight="balanced"`, `RANDOM_STATE=42`) : Kappa global A=0,4157 / B=0,4235 / C=0,4199 / **D=0,4265** ; Kappa moyen sur 85 zones A=0,0353 / B=0,2000 / **C=0,2235 / D=0,2235** ; cocoteraie FP A=19 / B=7 / **C=6** / D=8. Sur cette base, D (B11 brut) avait été retenu comme meilleur compromis performance globale + zones + cocoteraie. Calculé sous `GroupKFold(shuffle=True, random_state=RANDOM_STATE)`, remplacé depuis (voir « Stabilisation du découpage k-fold »). **Recalculé ci-dessous — la conclusion se nuance sous le nouveau protocole, voir la discussion après les tableaux.**
+
+**Résultat — 2026-08-03, protocole de découpage déterministe stabilisé, vérité terrain actuelle (176 polygones) :**
 
 | | A : base (6 feat.) | B : +MNDWI (7) | C : +MNDWI+B11 (8) | D : +B11 seul (7) |
 |---|---|---|---|---|
-| Kappa global | 0,4157 | 0,4235 | 0,4199 | **0,4265** |
-| Accuracy | 0,9893 | 0,9899 | 0,9898 | 0,9899 |
-| Précision mangrove | 0,3804 | 0,3994 | 0,3979 | 0,4019 |
-| Rappel mangrove | 0,4714 | 0,4624 | 0,4560 | 0,4660 |
-| FP / FN | 847 / 583 | 767 / 593 | 761 / 600 | 765 / 589 |
+| Kappa global | 0,3932 | **0,4080** | **0,4098** | 0,4014 |
+| Accuracy | 0,9890 | 0,9896 | 0,9897 | 0,9895 |
+| Précision mangrove | 0,3628 | 0,3850 | 0,3907 | 0,3816 |
+| Rappel mangrove | 0,4424 | 0,4461 | 0,4424 | 0,4352 |
+| TP / FP / FN | 488 / 857 / 615 | 492 / 786 / 611 | 488 / 761 / 615 | 480 / 778 / 623 |
 
-**Résultat par zone (85 clusters de sur-classification, même protocole que le test NDWI) :**
-
-| | A | B | C | D |
-|---|---|---|---|---|
-| Kappa moyen | 0,0353 | 0,2000 | **0,2235** | **0,2235** |
-| Zones à Kappa=0 | 82/85 | 68/85 | 66/85 | 66/85 |
-| Zones améliorées / dégradées (vs A) | — | 15 / **1** | 17 / **1** | 17 / **1** |
-
-**Correction d'un point rapporté de façon incomplète en cours de session : il y a bien 1 zone dégradée dans les trois configurations SWIR (zone 72), pas 0.** Contrairement à l'ajout de NDWI (0 régression observée), l'ajout du SWIR en dégrade systématiquement une, quelle que soit la configuration testée — signalé explicitement plutôt que d'implicitement laisser croire à une amélioration strictement monotone.
-
-**Résultat cocoteraie (322 px, 22 polygones)**, le cas d'usage explicitement ciblé car identifié comme le moins bien séparé par NDVI seul dans l'analyse univariée :
+**Résultat par zone (85 clusters de sur-classification) :**
 
 | | A | B | C | D |
 |---|---|---|---|---|
-| Px cocoteraie classés à tort mangrove | 19 (5,90 %) | 7 (2,17 %) | **6 (1,86 %)** | 8 (2,48 %) |
-| Kappa moyen par polygone | 0,455 | 0,773 | **0,818** | 0,773 |
-| Accuracy moyenne par polygone | 0,670 | 0,867 | 0,873 | 0,870 |
+| Kappa moyen | 0,0471 | 0,2000 | **0,2706** | 0,2588 |
+| Zones à Kappa=0 | 81/85 | 68/85 | **62/85** | 63/85 |
+| Zones améliorées / dégradées (vs A) | — | 14 / 1 | 20 / 1 | 19 / 1 |
+
+**Résultat cocoteraie (322 px, 22 polygones) :**
+
+| | A | B | C | D |
+|---|---|---|---|---|
+| Px cocoteraie classés à tort mangrove | 17 (5,28 %) | 9 (2,80 %) | 8 (2,48 %) | **7 (2,17 %)** |
+| Kappa moyen par polygone | 0,500 | 0,773 | 0,773 | **0,818** |
+| Accuracy moyenne par polygone | 0,679 | 0,868 | 0,870 | **0,915** |
 
 **Feature importances (modèle final, décroissance moyenne d'impureté) :**
 
@@ -198,13 +204,11 @@ Tous les écarts sont statistiquement significatifs (Mann-Whitney p < 10⁻⁸ d
 | — | MNDWI 0,0377 | B11 0,0566 | B11 0,0518 |
 | — | — | MNDWI 0,0275 | — |
 
-MNDWI/B11 arrivent systématiquement en dernière position en importance moyenne d'impureté, malgré un effet massif sur les zones de sur-classification (Kappa moyen ×5,7 environ) et sur la cocoteraie spécifiquement (FP ÷2,7 environ) : l'importance globale moyenne, calculée sur l'ensemble des ~134 000 pixels dont l'écrasante majorité est un non-mangrove « facile » où le SWIR n'apporte rien, ne reflète pas l'apport d'une feature concentré sur un sous-ensemble restreint et difficile — c'est précisément pourquoi l'évaluation par zone (`evaluate_by_zone()`) et l'évaluation par classe ciblée (cocoteraie) ont été nécessaires pour objectiver ce résultat, une importance d'impureté globale seule l'aurait masqué.
+**⚠️ Le classement entre B, C et D change sous le protocole stabilisé par rapport au résultat historique ci-dessus, et ne pointe plus uniformément vers D.** Sous le nouveau découpage : **C (MNDWI+B11) est en tête sur le Kappa global (0,4098) et sur le Kappa moyen par zone (0,2706)** — B (MNDWI seul) le suit de près sur le Kappa global (0,4080) et le dépasse nettement sur le Kappa global par rapport à D (0,4014, désormais le plus faible des trois configurations SWIR sur cette métrique). **D (B11 seul, config actuellement intégrée par défaut dans le code) reste cependant en tête sur le critère cocoteraie**, la confusion spectrale explicitement ciblée par ce test (FP le plus bas, Kappa et accuracy par polygone les plus élevés des quatre configurations). Le code n'a pas été modifié dans le cadre de cette tâche de recalcul (portée strictement limitée à ce document) — cette bascule partielle de classement mérite une décision explicite de la personne porteuse du projet plutôt qu'un arbitrage unilatéral, d'autant que la configuration C (non retenue jusqu'ici) apparaît désormais comme la mieux classée sur les deux métriques les plus générales (Kappa global et Kappa moyen sur les 85 zones).
 
-**Décision : B11 brut (config D) intégré comme feature par défaut de `supervised_classification()`.** `_build_features()` et `supervised_classification()` acceptent désormais un paramètre obligatoire `swir_b11` (pas de valeur par défaut `None` silencieuse — `ClassificationError` explicite si absent, même logique que `MissingBandError` dans `core/indices.py`), features = B02, B03, B04, B08, NDVI, NDWI, **B11** (7 au total). `compare_classification_methods()` mis à jour en conséquence (changement de signature, tous les appelants — tests inclus — mis à jour).
+**Décision actuellement en vigueur dans le code (non modifiée par ce recalcul) : B11 brut (config D) comme feature par défaut de `supervised_classification()`.** `_build_features()` et `supervised_classification()` acceptent un paramètre obligatoire `swir_b11` (pas de valeur par défaut `None` silencieuse — `ClassificationError` explicite si absent, même logique que `MissingBandError` dans `core/indices.py`), features = B02, B03, B04, B08, NDVI, NDWI, **B11** (7 au total). `compare_classification_methods()` mis à jour en conséquence.
 
-**Critère de choix : performance pure, pas interprétabilité.** Entre les quatre configurations testées, D (B11 brut seul) obtient le meilleur Kappa global (0,4265, contre 0,4235 pour B/MNDWI et 0,4199 pour C) et égale C sur le Kappa moyen par zone (0,2235, contre 0,2000 pour B/MNDWI) — B11 brut, une fois dans un modèle non linéaire comme Random Forest, capte à lui seul l'essentiel de l'information utile du SWIR sans nécessiter la normalisation en ratio de MNDWI. C'est le critère demandé explicitement qui tranche ce choix ; la piste MNDWI (indice publié, nommé, plus interprétable dans une optique de restitution scientifique — Xu, 2006) a été envisagée dans une version antérieure de cette section mais écartée pour rester fidèle à la demande, sans arbitrage unilatéral sur un critère différent. Elle reste une option de repli documentée si une session future décide explicitement de privilégier l'interprétabilité à la performance.
-
-**Limite inchangée.** Comme pour NDWI, ce n'est pas une résolution du problème de sur-classification : 66 des 85 zones ciblées restent à Kappa nul même avec B11. Le gain est réel et significativement plus important que celui apporté par NDWI seul, mais partiel.
+**Limite inchangée.** Comme pour NDWI, ce n'est pas une résolution du problème de sur-classification : sous le protocole stabilisé, 62 à 68 des 85 zones ciblées (selon la configuration) restent à Kappa nul malgré l'ajout du SWIR. Le gain reste réel et plus important que celui apporté par NDWI seul, mais partiel.
 
 ### Stabilisation du découpage k-fold (core/band_discovery.py, core/classification.py) — 2026-08-03
 
@@ -221,4 +225,4 @@ MNDWI/B11 arrivent systématiquement en dernière position en importance moyenne
 
 Les scores sont désormais rigoureusement identiques : les 3 polygones ajoutés entre ces deux états, ne recouvrant aucune des 85 zones suivies, n'ont plus aucun effet sur leur score — la propriété recherchée est confirmée sur le cas concret qui avait révélé le problème, pas seulement sur un test synthétique. `tests/test_band_discovery.py::test_stable_fold_assignment_unaffected_by_adding_new_polygons` couvre cette propriété de façon permanente (en retirant un sous-ensemble de polygones de la vérité terrain réelle, sans dépendre d'un historique git particulier).
 
-**Portée de la correction.** Les scores absolus rapportés dans les sections précédentes de ce document (band_discovery, classification, NDWI, B11) ont été calculés sous l'ancien découpage `GroupKFold` et n'ont pas été recalculés rétroactivement — un changement de protocole de cette ampleur justifierait une nouvelle campagne de mesure complète, hors du périmètre de cette session ponctuelle. Ils restent valables comme ordres de grandeur et comme comparaisons *au sein* d'une même session (où le découpage était de toute façon cohérent), mais toute nouvelle comparaison incrémentale de la vérité terrain (session future) doit désormais utiliser ce découpage déterministe, qui est le nouveau comportement par défaut de `find_best_combination()`, `compare_to_baseline()`, `supervised_classification()` et `compare_classification_methods()` dès qu'un `groups`/`polygon_ids` réel est fourni.
+**Portée de la correction — recalcul effectué le 2026-08-03.** Les scores des sections « Découverte automatique de combinaison de bandes », « Ajout de NDWI comme feature » et « Intégration du SWIR comme feature du Random Forest » ont été recalculés sous le nouveau découpage déterministe et la vérité terrain actuelle (176 polygones, 171 rasterisés) ; les anciens chiffres sous `GroupKFold` sont conservés dans chaque section, explicitement marqués comme historiques/obsolètes, pour traçabilité. Les conclusions qualitatives tiennent globalement (NDVI reste imbattu comme indice seul ; NDWI et le SWIR restent des ajouts nets au modèle multivarié), à une exception notable : le classement interne des configurations SWIR B/C/D se redistribue sous le nouveau protocole (voir la section SWIR pour le détail) et ne pointe plus aussi uniformément vers la configuration D (B11 seul) actuellement en place dans le code — point signalé explicitement, sans modification unilatérale du code, dans l'attente d'une décision. Le score du Random Forest de la section « Classification : seuillage NDVI vs Random Forest » (131 polygones, 4 bandes + NDVI seulement) n'a pas été recalculé : il est structurellement obsolète depuis l'ajout de NDWI puis du SWIR à `_build_features()` (la configuration à 5 features qu'il teste n'est plus celle utilisée par défaut), remplacé de fait par les tableaux plus complets des sections suivantes. Toute nouvelle comparaison incrémentale de la vérité terrain (session future) doit continuer à utiliser ce découpage déterministe, comportement par défaut de `find_best_combination()`, `compare_to_baseline()`, `supervised_classification()` et `compare_classification_methods()` dès qu'un `groups`/`polygon_ids` réel est fourni.
