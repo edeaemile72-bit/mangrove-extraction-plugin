@@ -3,7 +3,12 @@
 import numpy as np
 import pytest
 
-from mangrove_extraction.core.validation import classification_report, confusion_matrix, evaluate_by_zone
+from mangrove_extraction.core.validation import (
+    classification_report,
+    confusion_matrix,
+    evaluate_by_zone,
+    probability_metrics,
+)
 
 
 def test_confusion_matrix_matches_hand_computed_case():
@@ -69,6 +74,35 @@ def test_classification_report_perfect_agreement_gives_kappa_one():
     assert result["accuracy"] == pytest.approx(1.0)
     assert result["cohen_kappa"] == pytest.approx(1.0)
     assert not np.isnan(result["cohen_kappa"])
+
+
+def test_probability_metrics_perfect_separation_gives_auc_one():
+    y_true = np.array([0, 0, 0, 1, 1, 1])
+    y_score = np.array([0.1, 0.2, 0.3, 0.7, 0.8, 0.9])
+
+    result = probability_metrics(y_true, y_score)
+
+    assert result["roc_auc"] == pytest.approx(1.0)
+    assert result["pr_auc"] == pytest.approx(1.0)
+
+
+def test_probability_metrics_perfectly_reversed_gives_roc_auc_zero():
+    y_true = np.array([0, 0, 0, 1, 1, 1])
+    y_score = np.array([0.9, 0.8, 0.7, 0.3, 0.2, 0.1])
+
+    result = probability_metrics(y_true, y_score)
+
+    assert result["roc_auc"] == pytest.approx(0.0)
+
+
+def test_probability_metrics_mixed_case_bounded_between_zero_and_one():
+    y_true = np.array([0, 1, 0, 1, 0, 1, 0, 1])
+    y_score = np.array([0.2, 0.9, 0.4, 0.3, 0.1, 0.6, 0.7, 0.5])
+
+    result = probability_metrics(y_true, y_score)
+
+    assert 0.0 <= result["roc_auc"] <= 1.0
+    assert 0.0 <= result["pr_auc"] <= 1.0
 
 
 def test_evaluate_by_zone_hand_computed_and_sorted_worst_first():

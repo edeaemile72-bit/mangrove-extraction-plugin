@@ -35,6 +35,7 @@ from ..core.classification import ClassificationError
 from ..core.ground_truth import GroundTruthError
 from ..core.preprocessing import AlignmentError, BandLoadError, RasterWriteError
 from .controller import run_classification_pipeline
+from .results_dialog import ClassificationResultsDialog
 
 # Bandes requises par la configuration actuelle du classifieur (config C, 8 features :
 # B02/B03/B04/B08 + NDVI/NDWI/MNDWI/B11 — voir core.classification._build_features()).
@@ -209,14 +210,10 @@ class MangroveDialog(QDialog):
 
         self._load_result_layer(result["output_path"])
 
-        QMessageBox.information(
-            self,
-            "Mangrove Extraction",
-            "Classification terminée.\n\n"
-            f"Kappa de Cohen (validation croisée, {self._n_estimators_spin.value()} arbres) : "
-            f"{result['score_mean']:.3f} (± {result['score_std']:.3f})\n\n"
-            "La couche classifiée a été ajoutée au projet.",
+        results_dialog = ClassificationResultsDialog(
+            result, self._n_estimators_spin.value(), layer_added=True, parent=self
         )
+        results_dialog.exec_()
         self.accept()
 
     def _load_result_layer(self, output_path):

@@ -119,6 +119,25 @@ def test_supervised_classification_returns_model_score_and_importances(
     assert abs(sum(result["feature_importances"].values()) - 1.0) < 1e-6
 
 
+def test_supervised_classification_returns_out_of_sample_validation_metrics(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
+    result = supervised_classification(
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    assert result["confusion_matrix"]["matrix"].shape == (2, 2)
+    assert result["confusion_matrix"]["matrix"].sum() == ground_truth_mask.size
+
+    report = result["classification_report"]
+    assert set(report["per_class"].keys()) == {0, 1}
+    assert 0.0 <= report["accuracy"] <= 1.0
+    assert report["per_class"][1]["support"] == int(np.asarray(ground_truth_mask).sum())
+
+    assert 0.0 <= result["roc_auc"] <= 1.0
+    assert 0.0 <= result["pr_auc"] <= 1.0
+
+
 def test_supervised_classification_raises_without_swir_b11(band_stack, ground_truth_mask, polygon_ids):
     with pytest.raises(ClassificationError):
         supervised_classification(

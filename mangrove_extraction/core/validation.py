@@ -15,8 +15,10 @@ qgis.core / qgis.gui, testable avec pytest sans lancer QGIS.
 """
 
 import numpy as np
+from sklearn.metrics import average_precision_score as _sk_average_precision_score
 from sklearn.metrics import cohen_kappa_score as _sk_cohen_kappa_score
 from sklearn.metrics import confusion_matrix as _sk_confusion_matrix
+from sklearn.metrics import roc_auc_score as _sk_roc_auc_score
 
 # Convention de classes utilisée dans tout core/ depuis core/ground_truth.py :
 # 0 = non-mangrove, 1 = mangrove.
@@ -110,6 +112,39 @@ def classification_report(y_true, y_pred):
         }
 
     return {"accuracy": accuracy, "cohen_kappa": cohen_kappa, "per_class": per_class}
+
+
+def probability_metrics(y_true, y_score):
+    """Aire sous la courbe ROC et aire sous la courbe précision-rappel, à partir de scores
+    continus (probabilité prédite de la classe mangrove), pas de prédictions binaires.
+
+    Les deux sont rapportées plutôt qu'une seule, pour une raison propre à ce jeu de
+    données : la prévalence de la classe mangrove y est extrême (≈0,8 % des pixels,
+    voir METHODOLOGY.md). Le ROC-AUC reste optimiste dans ce régime — le taux de faux
+    positifs qu'il utilise en abscisse est dominé par l'immense population de vrais
+    négatifs, donc un grand nombre de faux positifs en valeur absolue ne fait bouger ce
+    taux que très peu. Le PR-AUC (aire sous précision/rappel), qui ne fait intervenir que
+    des quantités relatives à la classe positive (précision, rappel), reste sensible à ce
+    même volume de faux positifs et donne donc une image plus fidèle de la difficulté
+    réelle de détecter la mangrove sur ce jeu de données — c'est la métrique à privilégier
+    ici, le ROC-AUC restant rapporté à titre de repère plus familier/comparable à d'autres
+    études.
+
+    Args:
+        y_true: ndarray 1D d'étiquettes vraies (0 ou 1).
+        y_score: ndarray 1D de scores continus (ex. probabilité de la classe 1 prédite par
+            un classifieur, `model.predict_proba(...)[:, 1]`), même longueur que y_true.
+
+    Returns:
+        dict {"roc_auc": float, "pr_auc": float}.
+    """
+    y_true = np.asarray(y_true)
+    y_score = np.asarray(y_score)
+
+    return {
+        "roc_auc": float(_sk_roc_auc_score(y_true, y_score)),
+        "pr_auc": float(_sk_average_precision_score(y_true, y_score)),
+    }
 
 
 def evaluate_by_zone(y_true, y_pred, zone_ids, include_background=False):

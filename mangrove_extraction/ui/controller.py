@@ -57,9 +57,10 @@ def run_classification_pipeline(
 
     Returns:
         dict {"output_path": str, "score_mean": float, "score_std": float,
-        "feature_importances": {nom_feature: importance}} — voir
-        core.classification.supervised_classification() pour le détail de ces trois
-        dernières clés.
+        "feature_importances": {nom_feature: importance}, "confusion_matrix": ...,
+        "classification_report": ..., "roc_auc": float, "pr_auc": float} — voir
+        core.classification.supervised_classification() pour le détail de ces clés
+        (toutes calculées hors-échantillon, voir sa docstring).
 
     Raises:
         Toute exception levée par les fonctions core/ appelées (BandLoadError,
@@ -106,4 +107,8 @@ def run_classification_pipeline(
         "score_mean": result["score_mean"],
         "score_std": result["score_std"],
         "feature_importances": result["feature_importances"],
+        "confusion_matrix": result["confusion_matrix"],
+        "classification_report": result["classification_report"],
+        "roc_auc": result["roc_auc"],
+        "pr_auc": result["pr_auc"],
     }

@@ -29,6 +29,7 @@ from sklearn.metrics import cohen_kappa_score, precision_score, recall_score
 
 from .band_discovery import RANDOM_STATE, _splits_from_fold_assignment, _stable_fold_assignment
 from .indices import mndwi, ndvi, ndwi
+from .validation import classification_report, confusion_matrix, probability_metrics
 
 # Ordre des bandes attendu dans le tableau 3D `bands` de supervised_classification()
 # (voir core/preprocessing.stack_bands(bands, order=BAND_ORDER)).
@@ -240,7 +241,15 @@ def supervised_classification(
     Returns:
         dict {"model": RandomForestClassifier entraîné sur l'ensemble des pixels,
         "score_mean": float, "score_std": float, "metric": "cohen_kappa", "k_folds": int,
-        "feature_importances": {nom_feature: importance}}.
+        "feature_importances": {nom_feature: importance},
+        "confusion_matrix": voir core.validation.confusion_matrix(),
+        "classification_report": voir core.validation.classification_report(),
+        "roc_auc": float, "pr_auc": float — voir core.validation.probability_metrics()}.
+        Les quatre dernières clés sont calculées sur les prédictions/probabilités
+        hors-échantillon agrégées sur l'ensemble des folds (chaque pixel évalué par le
+        modèle du fold qui ne l'a pas vu à l'entraînement), pas sur le modèle final
+        réévalué sur ses propres données d'entraînement — cohérent avec le reste du
+        protocole du projet (voir METHODOLOGY.md).
 
     Raises:
         ClassificationError: si `bands` n'a pas la forme attendue (4, height, width), ou si
@@ -256,12 +265,19 @@ def supervised_classification(
     mask, _groups, fold_splits = _fold_splits(ground_truth_mask, polygon_ids, k_folds)
 
     kappas, precisions, recalls = [], [], []
+    oof_predicted = np.empty(mask.shape[0], dtype=np.uint8)
+    oof_probability = np.empty(mask.shape[0], dtype=np.float64)
     for train_idx, test_idx in fold_splits:
         fold_model = RandomForestClassifier(
             n_estimators=n_estimators, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1
         )
         fold_model.fit(features[train_idx], mask[train_idx])
         predicted = fold_model.predict(features[test_idx])
+        mangrove_column = list(fold_model.classes_).index(1)
+        probability = fold_model.predict_proba(features[test_idx])[:, mangrove_column]
+
+        oof_predicted[test_idx] = predicted
+        oof_probability[test_idx] = probability
 
         fold_metrics = _fold_metrics(mask[test_idx], predicted)
         kappas.append(fold_metrics["kappa"])
@@ -273,6 +289,8 @@ def supervised_classification(
     )
     final_model.fit(features, mask)
 
+    oof_auc = probability_metrics(mask, oof_probability)
+
     return {
         "model": final_model,
         "score_mean": float(np.mean(kappas)),
@@ -280,6 +298,10 @@ def supervised_classification(
         "metric": _METRIC_NAME,
         "k_folds": k_folds,
         "feature_importances": dict(zip(feature_names, final_model.feature_importances_.astype(float).tolist())),
+        "confusion_matrix": confusion_matrix(mask, oof_predicted),
+        "classification_report": classification_report(mask, oof_predicted),
+        "roc_auc": oof_auc["roc_auc"],
+        "pr_auc": oof_auc["pr_auc"],
     }
 
 
