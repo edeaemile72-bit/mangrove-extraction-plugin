@@ -87,11 +87,16 @@ class ClassificationResultsDialog(QDialog):
         layout.addWidget(button_box)
 
     def _on_export_clicked(self):
+        # DontUseNativeDialog : évite la boîte de dialogue native Windows (intégration COM),
+        # source documentée de plantages natifs de QGIS sur Windows lorsqu'un QFileDialog est
+        # ouvert depuis certains contextes (dialogues modaux imbriqués notamment) — voir
+        # METHODOLOGY.md pour le plantage précis que ce choix corrige.
         path, _filter = QFileDialog.getSaveFileName(
             self,
             "Exporter le rapport de classification",
             "rapport_classification.xlsx",
             "Classeur Excel (*.xlsx)",
+            options=QFileDialog.DontUseNativeDialog,
         )
         if not path:
             return

@@ -209,12 +209,20 @@ class MangroveDialog(QDialog):
             self._button_box.button(QDialogButtonBox.Ok).setEnabled(True)
 
         self._load_result_layer(result["output_path"])
+        n_estimators = self._n_estimators_spin.value()
+
+        # self.accept() ferme ce dialogue (et met fin à sa propre boucle modale) *avant*
+        # d'ouvrir le dialogue de résultats, plutôt que d'imbriquer un second exec_() dans le
+        # gestionnaire de clic d'un dialogue déjà modal. Fait suite à un plantage natif de
+        # QGIS reproduit sur ce bouton (voir METHODOLOGY.md) : réduire la profondeur
+        # d'imbrication des boucles modales est une des deux corrections apportées, l'autre
+        # étant sur le QFileDialog du bouton d'export (voir results_dialog.py).
+        self.accept()
 
         results_dialog = ClassificationResultsDialog(
-            result, self._n_estimators_spin.value(), layer_added=True, parent=self
+            result, n_estimators, layer_added=True, parent=self.iface.mainWindow()
         )
         results_dialog.exec_()
-        self.accept()
 
     def _load_result_layer(self, output_path):
         layer = QgsRasterLayer(output_path, "Classification mangrove")
