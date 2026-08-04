@@ -54,6 +54,9 @@ def test_run_classification_pipeline_produces_valid_geotiff(tmp_path):
     assert 0.0 <= result["roc_auc"] <= 1.0
     assert 0.0 <= result["pr_auc"] <= 1.0
 
+    assert result["band_names"] == ["B02", "B03", "B04", "B08", "B11"]
+    assert isinstance(result["computed_at"], str) and result["computed_at"]
+
 
 def test_run_classification_pipeline_reports_increasing_progress(tmp_path):
     output_path = str(tmp_path / "classification.tif")

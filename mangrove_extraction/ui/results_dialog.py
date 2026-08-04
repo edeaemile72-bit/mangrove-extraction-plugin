@@ -15,13 +15,17 @@ devienne surchargée, sans nécessiter un clic supplémentaire pour voir l'essen
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QLabel,
+    QMessageBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
+
+from ..core.validation import ValidationExportError, export_metrics_to_excel
 
 # Ordre des classes utilisé dans core.validation (0 = non-mangrove, 1 = mangrove).
 _CLASS_LABELS = ("Non-mangrove", "Mangrove")
@@ -38,6 +42,8 @@ class ClassificationResultsDialog(QDialog):
 
     def __init__(self, result, n_estimators, layer_added=True, parent=None):
         super().__init__(parent)
+        self._result = result
+        self._n_estimators = n_estimators
         self.setWindowTitle("Mangrove Extraction — Résultats de la classification")
         self._build_ui(result, n_estimators, layer_added)
 
@@ -74,9 +80,38 @@ class ClassificationResultsDialog(QDialog):
         layout.addWidget(auc_note)
 
         button_box = QDialogButtonBox(QDialogButtonBox.Close)
+        export_button = button_box.addButton("Exporter en Excel...", QDialogButtonBox.ActionRole)
+        export_button.clicked.connect(self._on_export_clicked)
         button_box.rejected.connect(self.reject)
         button_box.button(QDialogButtonBox.Close).clicked.connect(self.accept)
         layout.addWidget(button_box)
+
+    def _on_export_clicked(self):
+        path, _filter = QFileDialog.getSaveFileName(
+            self,
+            "Exporter le rapport de classification",
+            "rapport_classification.xlsx",
+            "Classeur Excel (*.xlsx)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+
+        metadata = {
+            "computed_at": self._result["computed_at"],
+            "n_estimators": self._n_estimators,
+            "n_features": len(self._result["feature_importances"]),
+            "band_names": self._result["band_names"],
+        }
+
+        try:
+            export_metrics_to_excel(self._result, metadata, path)
+        except ValidationExportError as exc:
+            QMessageBox.critical(self, "Mangrove Extraction", str(exc))
+            return
+
+        QMessageBox.information(self, "Mangrove Extraction", f"Rapport exporté : {path}")
 
     def _build_per_class_tab(self, report):
         table = _read_only_table(2, 4)

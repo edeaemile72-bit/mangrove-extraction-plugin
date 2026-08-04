@@ -15,6 +15,8 @@ tests/test_ui_controller.py dans cet environnement — un garde-fou gratuit
 pour cette règle de séparation.
 """
 
+from datetime import datetime
+
 from ..core.classification import BAND_ORDER, predict_raster, supervised_classification
 from ..core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
 from ..core.preprocessing import check_alignment, load_bands, resample_swir_bands, save_classification_raster, stack_bands
@@ -58,9 +60,14 @@ def run_classification_pipeline(
     Returns:
         dict {"output_path": str, "score_mean": float, "score_std": float,
         "feature_importances": {nom_feature: importance}, "confusion_matrix": ...,
-        "classification_report": ..., "roc_auc": float, "pr_auc": float} — voir
-        core.classification.supervised_classification() pour le détail de ces clés
-        (toutes calculées hors-échantillon, voir sa docstring).
+        "classification_report": ..., "roc_auc": float, "pr_auc": float,
+        "band_names": list[str], "computed_at": str} — les six premières clés (hors
+        "band_names"/"computed_at") viennent directement de
+        core.classification.supervised_classification() (toutes calculées
+        hors-échantillon, voir sa docstring). "band_names" et "computed_at" sont des
+        métadonnées de traçabilité (voir core.validation.export_metrics_to_excel()),
+        construites ici — pas dans core/ — pour que ce dernier reste déterministe et
+        testable sans dépendre de l'heure d'exécution.
 
     Raises:
         Toute exception levée par les fonctions core/ appelées (BandLoadError,
@@ -111,4 +118,6 @@ def run_classification_pipeline(
         "classification_report": result["classification_report"],
         "roc_auc": result["roc_auc"],
         "pr_auc": result["pr_auc"],
+        "band_names": [*band_paths.keys(), _SWIR_BAND_NAME],
+        "computed_at": datetime.now().isoformat(timespec="seconds"),
     }

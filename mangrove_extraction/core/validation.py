@@ -10,11 +10,12 @@ diagnostic de sur-classification de core/classification.py) — et pourra être
 appelé aussi bien depuis des tests que, plus tard, depuis l'interface QGIS pour
 afficher un rapport de validation à l'utilisateur final.
 
-Module pur Python (numpy + scikit-learn uniquement), aucune dépendance à
-qgis.core / qgis.gui, testable avec pytest sans lancer QGIS.
+Module pur Python (numpy + scikit-learn + openpyxl pour l'export .xlsx), aucune
+dépendance à qgis.core / qgis.gui, testable avec pytest sans lancer QGIS.
 """
 
 import numpy as np
+import openpyxl
 from sklearn.metrics import average_precision_score as _sk_average_precision_score
 from sklearn.metrics import cohen_kappa_score as _sk_cohen_kappa_score
 from sklearn.metrics import confusion_matrix as _sk_confusion_matrix
@@ -23,6 +24,10 @@ from sklearn.metrics import roc_auc_score as _sk_roc_auc_score
 # Convention de classes utilisée dans tout core/ depuis core/ground_truth.py :
 # 0 = non-mangrove, 1 = mangrove.
 _LABELS = [0, 1]
+
+
+class ValidationExportError(Exception):
+    """Erreur lors de l'export d'un rapport de validation (ex. échec d'écriture .xlsx)."""
 
 
 def confusion_matrix(y_true, y_pred):
@@ -209,3 +214,81 @@ def evaluate_by_zone(y_true, y_pred, zone_ids, include_background=False):
     summary.sort(key=lambda entry: entry["cohen_kappa"])
 
     return {"reports": reports, "summary": summary}
+
+
+_CLASS_LABELS_FR = {0: "Non-mangrove", 1: "Mangrove"}
+
+
+def export_metrics_to_excel(result, metadata, output_path):
+    """Écrit un rapport de classification (métriques scalaires + matrice de confusion)
+    dans un classeur .xlsx à une seule feuille.
+
+    Args:
+        result: dict contenant au moins les clés produites par
+            core.classification.supervised_classification() : "score_mean", "score_std"
+            (Kappa, moyenne/écart-type inter-fold), "classification_report" (voir
+            classification_report() ci-dessus), "confusion_matrix" (voir confusion_matrix()
+            ci-dessus), "roc_auc", "pr_auc" (voir probability_metrics() ci-dessus).
+        metadata: dict {"computed_at": str, "n_estimators": int, "n_features": int,
+            "band_names": list[str]} — informations de traçabilité, non recalculées ici :
+            l'horodatage n'est délibérément pas généré par cette fonction (elle resterait
+            sinon non déterministe, donc plus difficile à tester ligne à ligne) — c'est à
+            l'appelant de le fournir au moment qui a du sens pour lui (ex. fin du pipeline
+            de classification, pas fin de l'export).
+        output_path: chemin du fichier .xlsx à créer (écrasé s'il existe déjà).
+
+    Returns:
+        output_path (str).
+
+    Raises:
+        ValidationExportError: échec d'écriture (répertoire invalide, permissions, disque
+            plein) ou clé requise absente de `result`/`metadata`.
+    """
+    try:
+        report = result["classification_report"]
+        matrix = result["confusion_matrix"]["matrix"]
+
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Résumé"
+
+        rows = [
+            ("Rapport de classification — Mangrove Extraction",),
+            (f"Date/heure du calcul : {metadata['computed_at']}",),
+            (f"Nombre d'arbres (n_estimators) : {metadata['n_estimators']}",),
+            (f"Nombre de features : {metadata['n_features']}",),
+            (f"Bandes en entrée : {', '.join(metadata['band_names'])}",),
+            (),
+            ("Métrique", "Valeur"),
+            ("Kappa (moyenne ± écart-type, validation croisée)", f"{result['score_mean']:.4f} ± {result['score_std']:.4f}"),
+            ("Accuracy", report["accuracy"]),
+            ("ROC-AUC", result["roc_auc"]),
+            ("PR-AUC", result["pr_auc"]),
+        ]
+        for class_id in (0, 1):
+            class_metrics = report["per_class"][class_id]
+            label = _CLASS_LABELS_FR[class_id]
+            rows.extend(
+                [
+                    (f"Précision — {label}", class_metrics["precision"]),
+                    (f"Rappel — {label}", class_metrics["recall"]),
+                    (f"F1 — {label}", class_metrics["f1"]),
+                    (f"Support (pixels) — {label}", class_metrics["support"]),
+                ]
+            )
+        rows.append(())
+        rows.append(("Matrice de confusion (lignes = classe réelle, colonnes = classe prédite)",))
+        rows.append(("", "Prédit non-mangrove", "Prédit mangrove"))
+        rows.append(("Réf. non-mangrove", int(matrix[0, 0]), int(matrix[0, 1])))
+        rows.append(("Réf. mangrove", int(matrix[1, 0]), int(matrix[1, 1])))
+
+        for row in rows:
+            sheet.append(row)
+
+        workbook.save(output_path)
+    except KeyError as exc:
+        raise ValidationExportError(f"Clé attendue absente de result/metadata : {exc}") from exc
+    except OSError as exc:
+        raise ValidationExportError(f"Échec d'écriture du fichier '{output_path}' ({exc})") from exc
+
+    return output_path

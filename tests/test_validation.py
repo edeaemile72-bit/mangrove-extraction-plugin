@@ -3,10 +3,14 @@
 import numpy as np
 import pytest
 
+import openpyxl
+
 from mangrove_extraction.core.validation import (
+    ValidationExportError,
     classification_report,
     confusion_matrix,
     evaluate_by_zone,
+    export_metrics_to_excel,
     probability_metrics,
 )
 
@@ -103,6 +107,90 @@ def test_probability_metrics_mixed_case_bounded_between_zero_and_one():
 
     assert 0.0 <= result["roc_auc"] <= 1.0
     assert 0.0 <= result["pr_auc"] <= 1.0
+
+
+def _find_row(worksheet, label):
+    for row in worksheet.iter_rows(values_only=True):
+        if row and row[0] == label:
+            return row
+    raise AssertionError(f"Ligne '{label}' introuvable dans la feuille.")
+
+
+def _build_sample_result_and_metadata():
+    # Même cas que test_classification_report_matches_hand_computed_case (TN=2,FP=1,FN=2,TP=2,
+    # accuracy=4/7, kappa=0.16).
+    y_true = np.array([0, 0, 0, 1, 1, 1, 1])
+    y_pred = np.array([0, 0, 1, 1, 1, 0, 0])
+
+    result = {
+        "score_mean": 0.16,
+        "score_std": 0.02,
+        "classification_report": classification_report(y_true, y_pred),
+        "confusion_matrix": confusion_matrix(y_true, y_pred),
+        "roc_auc": 0.75,
+        "pr_auc": 0.65,
+        "feature_importances": {
+            "B02": 0.1, "B03": 0.1, "B04": 0.1, "B08": 0.1,
+            "NDVI": 0.2, "NDWI": 0.15, "MNDWI": 0.15, "B11": 0.1,
+        },
+        "band_names": ["B02", "B03", "B04", "B08", "B11"],
+        "computed_at": "2026-08-04T10:00:00",
+    }
+    metadata = {
+        "computed_at": result["computed_at"],
+        "n_estimators": 50,
+        "n_features": len(result["feature_importances"]),
+        "band_names": result["band_names"],
+    }
+    return result, metadata
+
+
+def test_export_metrics_to_excel_writes_expected_values(tmp_path):
+    result, metadata = _build_sample_result_and_metadata()
+    output_path = str(tmp_path / "rapport.xlsx")
+
+    returned_path = export_metrics_to_excel(result, metadata, output_path)
+
+    assert returned_path == output_path
+    workbook = openpyxl.load_workbook(output_path)
+    sheet = workbook["Résumé"]
+
+    assert sheet.cell(row=1, column=1).value == "Rapport de classification — Mangrove Extraction"
+    assert _find_row(sheet, "Date/heure du calcul : 2026-08-04T10:00:00")
+    assert _find_row(sheet, "Nombre d'arbres (n_estimators) : 50")
+    assert _find_row(sheet, "Nombre de features : 8")
+    assert _find_row(sheet, "Bandes en entrée : B02, B03, B04, B08, B11")
+
+    assert _find_row(sheet, "Accuracy")[1] == pytest.approx(4 / 7)
+    assert _find_row(sheet, "ROC-AUC")[1] == pytest.approx(0.75)
+    assert _find_row(sheet, "PR-AUC")[1] == pytest.approx(0.65)
+    assert _find_row(sheet, "Précision — Non-mangrove")[1] == pytest.approx(0.5)
+    assert _find_row(sheet, "Rappel — Mangrove")[1] == pytest.approx(0.5)
+    assert _find_row(sheet, "Support (pixels) — Mangrove")[1] == 4
+
+    non_mangrove_row = _find_row(sheet, "Réf. non-mangrove")
+    assert non_mangrove_row[1] == 2  # TN
+    assert non_mangrove_row[2] == 1  # FP
+    mangrove_row = _find_row(sheet, "Réf. mangrove")
+    assert mangrove_row[1] == 2  # FN
+    assert mangrove_row[2] == 2  # TP
+
+
+def test_export_metrics_to_excel_raises_on_missing_key(tmp_path):
+    result, metadata = _build_sample_result_and_metadata()
+    del result["confusion_matrix"]
+    output_path = str(tmp_path / "rapport.xlsx")
+
+    with pytest.raises(ValidationExportError):
+        export_metrics_to_excel(result, metadata, output_path)
+
+
+def test_export_metrics_to_excel_raises_on_unwritable_path(tmp_path):
+    result, metadata = _build_sample_result_and_metadata()
+    output_path = str(tmp_path / "dossier_inexistant" / "rapport.xlsx")
+
+    with pytest.raises(ValidationExportError):
+        export_metrics_to_excel(result, metadata, output_path)
 
 
 def test_evaluate_by_zone_hand_computed_and_sorted_worst_first():
