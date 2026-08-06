@@ -249,7 +249,7 @@ Les scores sont désormais rigoureusement identiques : les 3 polygones ajoutés 
 
 **Champ `Classe` non configurable.** `core.ground_truth.CLASS_FIELD = "Classe"` est une convention module-level, pas un paramètre de fonction. Ajouter un sélecteur de champ dans l'UI aurait nécessité de faire évoluer `core/ground_truth.py` pour accepter un nom de champ en paramètre — changement qui touche un module déjà testé et stable, non demandé pour cette première version. Le dialogue documente simplement la contrainte (`QLabel` explicite) plutôt que de la cacher.
 
-**Tests.** `tests/test_classification.py` (+2 : forme/dtype de `predict_raster()`, propagation de `ClassificationError`), `tests/test_preprocessing.py` (+3 : `save_classification_raster()` — relecture round-trip, forme incompatible, référence illisible), `tests/test_ui_controller.py` (nouveau, +4 : pipeline complet produit un GeoTIFF valide avec les 8 clés de `feature_importances` attendues, `progress_callback` appelé avec des fractions croissantes jusqu'à 1,0, propagation de `GroundTruthError` et de `BandLoadError` sans interception). Suite complète : 60 tests, tous passants. `mangrove_dialog.py` et le câblage `plugin.py` ne sont pas testables par `pytest` (dépendance `qgis.gui`/`qgis.core` non installée dans cet environnement) — vérifiés par relecture, analyse syntaxique statique (`ast.parse`), et une checklist de test manuel dans QGIS documentée séparément (non exécutée dans cette session, aucun QGIS disponible pour le faire).
+**Tests.** `tests/test_classification.py` (+2 : forme/dtype de `predict_raster()`, propagation de `ClassificationError`), `tests/test_preprocessing.py` (+3 : `save_classification_raster()` — relecture round-trip, forme incompatible, référence illisible), `tests/test_ui_controller.py` (nouveau, +4 : pipeline complet produit un GeoTIFF valide avec les 8 clés de `feature_importances` attendues, `progress_callback` appelé avec des fractions croissantes jusqu'à 1,0, propagation de `GroundTruthError` et de `BandLoadError` sans interception). Suite complète : 60 tests, tous passants. `mangrove_dialog.py` et le câblage `plugin.py` ne sont pas testables par `pytest` (dépendance `qgis.gui`/`qgis.core` non installée dans cet environnement) — vérifiés par relecture, analyse syntaxique statique (`ast.parse`), et une checklist de test manuel dans QGIS (voir section « Checklist de test manuel dans QGIS » en fin de document — non exécutée dans cette session, aucun QGIS disponible pour le faire).
 
 ### Interface QGIS — enrichissement du dialogue de résultats — 2026-08-04
 
@@ -285,7 +285,7 @@ Les scores sont désormais rigoureusement identiques : les 3 polygones ajoutés 
 
 **Barre d'outils dédiée, pas la barre d'outils générique des plugins.** `self.toolbar = iface.addToolBar("Mangrove Extraction")` crée une barre d'outils propre au plugin (nommée, donc retrouvable même si l'utilisateur réorganise ses barres d'outils), plutôt que d'ajouter l'action à la barre d'outils partagée de tous les plugins — reste visible même si l'utilisateur masque cette dernière. `unload()` la retire explicitement (`iface.mainWindow().removeToolBar(self.toolbar)`) plutôt que de compter sur le ramasse-miettes Python pour la faire disparaître de l'interface, pour un nettoyage déterministe au moment de la désactivation du plugin.
 
-**Non testé par `pytest`** pour la même raison que le reste de `plugin.py` (dépendance `qgis.gui`, non installée dans cet environnement) — vérifié par relecture, analyse syntaxique statique et validation XML du SVG (`xml.dom.minidom.parse()`). À vérifier visuellement dans QGIS via la checklist de test manuel (section « Interface QGIS »).
+**Non testé par `pytest`** pour la même raison que le reste de `plugin.py` (dépendance `qgis.gui`, non installée dans cet environnement) — vérifié par relecture, analyse syntaxique statique et validation XML du SVG (`xml.dom.minidom.parse()`). À vérifier visuellement dans QGIS via la checklist de test manuel (section « Checklist de test manuel dans QGIS » en fin de document).
 
 ### Correction d'un plantage natif de QGIS sur le bouton d'export Excel — 2026-08-04
 
@@ -366,3 +366,38 @@ Au seuil 0,20, `class_weight=None` + seuillage a posteriori bat `class_weight="b
 **Compromis explicite assumé par ce choix.** Le rappel mangrove gagne nettement (+0,19 point à 0,20 par rapport à `balanced`), au prix d'une précision plus faible (−0,05 point) — plus de mangrove réelle détectée, mais aussi plus de surfaces non-mangrove classées à tort. Ce choix privilégie le rappel, cohérent avec l'objectif de cartographie d'étendue du plugin (CLAUDE.md, où omettre de la mangrove réelle est jugé plus coûteux qu'un excès localisé de faux positifs — même raisonnement déjà tenu pour justifier `class_weight="balanced"` en son temps). La méthode change, pas la priorité métier sous-jacente.
 
 **Seuil rendu ajustable dans l'interface QGIS, pas figé dans le code.** `mangrove_extraction/ui/mangrove_dialog.py` ajoute un `QDoubleSpinBox` (« Seuil de décision (P(mangrove) ≥ seuil) », 0,05 à 0,95, pas 0,05, défaut 0,20) dans le groupe « Paramètres », à côté de `n_estimators`, avec une note explicite du compromis précision/rappel. La valeur est transmise à `run_classification_pipeline()` puis à `supervised_classification()`/`predict_raster()` — `mangrove_extraction/ui/controller.py` garantit qu'un seul et même seuil est utilisé pour les métriques rapportées et pour le raster écrit sur disque. `ClassificationResultsDialog` affiche le seuil utilisé dans le résumé condensé (à côté du Kappa et de `n_estimators`), pour que l'utilisateur sache toujours sous quel réglage un résultat donné a été produit. Non testable par `pytest` (dépendance `qgis.gui`) — vérifié par relecture et analyse syntaxique statique (`ast.parse`), comme le reste de l'UI.
+
+### Checklist de test manuel dans QGIS — 2026-08-06
+
+**Pourquoi cette checklist maintenant.** Plusieurs sections précédentes (« Interface QGIS », « Correction d'un plantage natif de QGIS ») renvoyaient vers « une checklist de test manuel dans QGIS documentée séparément » — en réalité jamais rédigée : aucun fichier de ce type n'existe dans le dépôt, et aucun QGIS n'a été disponible dans l'environnement de développement à aucun moment du projet. `mangrove_extraction/ui/` (dialogue, widgets, câblage `plugin.py`) n'a donc **jamais tourné dans un QGIS réel**, seulement vérifié par relecture et analyse syntaxique statique (`ast.parse`). Cette section corrige l'omission avant la première installation réelle (package `mangrove_extraction-v0.1.0-3c9d7128f8ff.zip`, commit `3c9d712`).
+
+**Installation.** Extraire l'archive dans le répertoire `python/plugins/` du profil QGIS actif (le zip contient déjà le dossier `mangrove_extraction/` à sa racine, avec `metadata.txt` et `__init__.py` directement dedans — pas de sur-dossier à retirer). Activer le plugin via le gestionnaire d'extensions QGIS (`Extensions > Gérer et installer les extensions`).
+
+**1. Chargement et interface générale**
+- [ ] Le plugin apparaît dans le menu Extensions (pas dans le menu Raster — voir section « Icône du plugin ») et dans une barre d'outils dédiée nommée « Mangrove Extraction ».
+- [ ] L'icône (mangrove stylisée, SVG) s'affiche nette dans le menu, la barre d'outils et le gestionnaire d'extensions.
+- [ ] Désactiver le plugin retire proprement la barre d'outils et l'entrée de menu (`unload()`), sans élément résiduel.
+
+**2. Dialogue principal (`MangroveDialog`)**
+- [ ] Charger dans le projet QGIS les 5 bandes de `sample_data/subset/` (B02, B03, B04, B08, B11 — utiliser `..._B11_10m_resampled_subset.tif` ou une bande B11 R20 brute) et la couche `sample_data/ground_truth/Mangrove_AOI.shp`.
+- [ ] Les sélecteurs de bandes n'affichent que des couches raster ; le sélecteur de vérité terrain n'affiche que des couches de polygones.
+- [ ] Le champ « Nombre d'arbres (n_estimators) » affiche 200 par défaut, modifiable entre 10 et 1000.
+- [ ] **Nouveau (2026-08-06)** — le champ « Seuil de décision (P(mangrove) ≥ seuil) » affiche 0,20 par défaut, modifiable entre 0,05 et 0,95 par pas de 0,05, avec la note explicative du compromis précision/rappel visible sous le champ.
+- [ ] Lancer sans sélectionner une couche requise produit un message d'erreur clair (`_InputSelectionError`), pas un plantage.
+- [ ] Sélectionner une couche vecteur sans champ `Classe` produit le message `GroundTruthError` attendu (pas une exception Python brute affichée à l'utilisateur).
+
+**3. Exécution de la classification**
+- [ ] Lancer la classification avec les paramètres par défaut : la barre de progression avance par étapes nommées (chargement des bandes, rééchantillonnage B11, vérification d'alignement, empilement, rasterisation ×2, entraînement, prédiction, écriture), passe en mode indéterminé pendant l'étape d'entraînement spécifiquement, puis atteint 100 %.
+- [ ] La couche classifiée est ajoutée au projet avec le rendu attendu (non-mangrove transparent, mangrove en vert).
+- [ ] **Nouveau (2026-08-06)** — relancer deux fois avec un seuil de décision différent (ex. 0,10 puis 0,50, mêmes couches) : la surface mangrove visible sur la carte doit être nettement plus étendue au seuil 0,10 qu'au seuil 0,50, cohérent avec le tableau de la section précédente.
+
+**4. Dialogue de résultats (`ClassificationResultsDialog`)**
+- [ ] Le résumé condensé affiche Kappa, écart-type, nombre d'arbres, **et le seuil de décision utilisé** (ajout du 2026-08-06 — vérifier qu'il correspond bien à la valeur saisie dans le dialogue précédent), Accuracy, ROC-AUC, PR-AUC.
+- [ ] L'onglet « Métriques par classe » et l'onglet « Matrice de confusion » affichent des valeurs cohérentes entre elles (ex. somme de la matrice = nombre total de pixels de vérité terrain rasterisés).
+- [ ] La note sur le PR-AUC à privilégier s'affiche et reste lisible (pas de troncature).
+
+**5. Export Excel — point le plus critique, seul point ayant déjà provoqué un plantage natif de QGIS**
+- [ ] Cliquer sur « Exporter en Excel... » **ne fait pas planter QGIS** (voir section « Correction d'un plantage natif de QGIS » — correction jamais vérifiée en conditions réelles jusqu'à ce test). La boîte de dialogue qui s'ouvre a l'apparence Qt générique (pas la boîte native Windows) — attendu, pas un défaut.
+- [ ] Le fichier `.xlsx` produit s'ouvre sans erreur et contient les 5 lignes d'en-tête, le tableau de métriques scalaires et la matrice de confusion, avec les valeurs correspondant à ce qui est affiché dans le dialogue (y compris, implicitement, un résultat cohérent avec le `decision_threshold` utilisé, même si ce dernier n'est pas encore reporté explicitement dans le fichier exporté — limite connue, non corrigée à ce stade).
+
+**Portée.** Cette checklist couvre le chemin nominal et le point de régression connu (export Excel) ; elle ne couvre pas les cas de couches non locales (WMS distant) ou de GeoPackage multi-couches (avertissements documentés en section « Interface QGIS » mais non inclus ici faute de jeu de données dédié pour les provoquer facilement). À compléter si ces cas sont rencontrés en usage réel.
