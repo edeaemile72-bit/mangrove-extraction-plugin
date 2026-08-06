@@ -4,7 +4,7 @@ qgisMinimumVersion=3.0
 description=Extraction automatique des mangroves par télédétection Sentinel-2
 version=0.1.0
 author=Dr EDEA O. Emile
-email=oboyonishola@gmail.com
+email=edeaemile72@gmail.com
 icon=icon.svg
 
 about=Plugin QGIS pour l'extraction automatique des mangroves à partir d'images Sentinel-2 (bandes R10 : B2, B3, B4, B8, avec intégration possible des bandes SWIR B11/B12 rééchantillonnées). Ce plugin vise la cartographie d'étendue et le suivi multi-temporel des mangroves à des fins de recherche scientifique reproductible, en s'appuyant sur des données en accès libre (Copernicus).
