@@ -39,6 +39,35 @@ BAND_ORDER = ("B02", "B03", "B04", "B08")
 # aux classes très déséquilibrées, contrairement à l'exactitude brute).
 _METRIC_NAME = "cohen_kappa"
 
+# Seuil de décision appliqué aux probabilités de sortie du Random Forest (P(mangrove) >=
+# ce seuil => mangrove), remplaçant depuis le 2026-08-06 class_weight="balanced" (seuil
+# implicite 0,5) comme réglage par défaut.
+#
+# Décision (2026-08-06) — voir METHODOLOGY.md, section "Seuillage a posteriori vs
+# pondération des classes à l'entraînement", pour le détail complet. Un balayage de
+# class_weight avait montré que "balanced" gagne sur le Kappa au seuil 0,5 mais a le pire
+# PR-AUC des configurations testées, alors que class_weight=None a le meilleur PR-AUC
+# (meilleur pouvoir de classement du modèle sous-jacent) mais un rappel insuffisant au
+# seuil par défaut de 0,5. Plutôt que de repondérer les classes à l'entraînement, ce qui
+# déforme la fonction de coût interne du modèle, ajuster le seuil de décision a posteriori
+# sur les probabilités déjà produites par le modèle non pondéré donne un meilleur
+# compromis Kappa/rappel sur ce jeu de données et ce protocole.
+#
+# Vérification de robustesse effectuée avant adoption (pas seulement un balayage global) :
+# le seuil optimal par fold pris isolément varie de 0,17 à 0,33 (moyenne 0,248, écart-type
+# 0,062 sur 5 folds) — signe que le choix d'un seuil unique sur l'ensemble des probabilités
+# hors-échantillon poolées comporte un biais d'optimisme, chaque fold n'ayant que 150 à
+# 320 pixels mangrove pour estimer son propre optimum. Une sélection de seuil imbriquée
+# (le seuil est choisi sur 4 folds, puis appliqué tel quel au 5ᵉ, jamais vu lors du choix)
+# donne une estimation non biaisée du Kappa attendu de 0,4328 (± 0,0401) pour un seuil
+# ainsi choisi — les seuils imbriqués retenus par fold (0,17 à 0,25, moyenne ≈ 0,21) restent
+# proches de 0,20 et nettement plus stables que l'optimisation isolée par fold, ce qui
+# confirme que 0,20 est un choix raisonnable. Le gain réel sur class_weight="balanced"
+# (Kappa 0,4133) est donc plus modeste que le chiffre optimiste obtenu en choisissant le
+# seuil directement sur les données servant à le rapporter (+0,0305, Kappa 0,4438) : environ
+# +0,0195 (0,4328 contre 0,4133), gain qui reste positif et net une fois corrigé du biais.
+DEFAULT_DECISION_THRESHOLD = 0.20
+
 
 class ClassificationError(Exception):
     """Erreur lors de la classification ou de l'évaluation d'une méthode de classification."""
@@ -211,7 +240,15 @@ def _build_features(bands, swir_b11):
 
 
 def supervised_classification(
-    bands, swir_b11, ground_truth_mask, polygon_ids, method="random_forest", k_folds=5, n_estimators=200
+    bands,
+    swir_b11,
+    ground_truth_mask,
+    polygon_ids,
+    method="random_forest",
+    k_folds=5,
+    n_estimators=200,
+    class_weight=None,
+    decision_threshold=DEFAULT_DECISION_THRESHOLD,
 ):
     """Classification supervisée (Random Forest) : features = bandes brutes (BAND_ORDER) + NDVI + NDWI + MNDWI + B11.
 
@@ -220,9 +257,15 @@ def supervised_classification(
     paramètre appris) : pour chaque fold, le modèle est entraîné sur les pixels
     d'entraînement puis évalué sur les pixels de test tenus à l'écart.
 
-    `class_weight="balanced"` compense le fort déséquilibre de classes (≈0,8 % de
-    pixels mangrove sur sample_data/subset/, voir METHODOLOGY.md) — sans ce
-    paramètre, un modèle non pénalisé tendrait à ignorer la classe minoritaire.
+    `class_weight=None` et `decision_threshold=DEFAULT_DECISION_THRESHOLD` (0,20) sont le
+    réglage par défaut depuis le 2026-08-06 : plutôt que de compenser le fort déséquilibre
+    de classes (≈0,8 % de pixels mangrove) en repondérant les classes à l'entraînement
+    (`class_weight="balanced"`, réglage par défaut jusqu'alors), la classe minoritaire est
+    compensée en abaissant a posteriori le seuil de décision appliqué aux probabilités
+    produites par un modèle non pondéré — voir DEFAULT_DECISION_THRESHOLD ci-dessus et
+    METHODOLOGY.md pour la comparaison chiffrée et la vérification de robustesse par fold
+    qui justifient ce choix. `class_weight="balanced"` reste utilisable en passant
+    explicitement ce paramètre, pour comparaison ou compatibilité avec du code existant.
 
     Args:
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER (B02, B03, B04, B08) —
@@ -237,17 +280,25 @@ def supervised_classification(
         k_folds: nombre de folds de la validation croisée.
         n_estimators: nombre d'arbres du Random Forest (identique pour les folds et le
             modèle final).
+        class_weight: paramètre `class_weight` de RandomForestClassifier (voir
+            scikit-learn). `None` par défaut (voir ci-dessus) ; `"balanced"` ou un dict
+            explicite ({0: poids, 1: poids}) restent acceptés.
+        decision_threshold: seuil appliqué à P(mangrove) pour décider de la classe prédite
+            (mangrove si P(mangrove) >= decision_threshold), pour les métriques par fold ET
+            la matrice de confusion / le rapport hors-échantillon agrégés. N'affecte pas
+            les probabilités elles-mêmes (roc_auc/pr_auc, qui en sont indépendants).
 
     Returns:
         dict {"model": RandomForestClassifier entraîné sur l'ensemble des pixels,
         "score_mean": float, "score_std": float, "metric": "cohen_kappa", "k_folds": int,
+        "class_weight": la valeur reçue, "decision_threshold": la valeur reçue,
         "feature_importances": {nom_feature: importance},
         "confusion_matrix": voir core.validation.confusion_matrix(),
         "classification_report": voir core.validation.classification_report(),
         "roc_auc": float, "pr_auc": float — voir core.validation.probability_metrics()}.
-        Les quatre dernières clés sont calculées sur les prédictions/probabilités
-        hors-échantillon agrégées sur l'ensemble des folds (chaque pixel évalué par le
-        modèle du fold qui ne l'a pas vu à l'entraînement), pas sur le modèle final
+        Les quatre clés de métriques hors-échantillon sont calculées sur les
+        prédictions/probabilités agrégées sur l'ensemble des folds (chaque pixel évalué par
+        le modèle du fold qui ne l'a pas vu à l'entraînement), pas sur le modèle final
         réévalué sur ses propres données d'entraînement — cohérent avec le reste du
         protocole du projet (voir METHODOLOGY.md).
 
@@ -269,12 +320,12 @@ def supervised_classification(
     oof_probability = np.empty(mask.shape[0], dtype=np.float64)
     for train_idx, test_idx in fold_splits:
         fold_model = RandomForestClassifier(
-            n_estimators=n_estimators, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1
+            n_estimators=n_estimators, class_weight=class_weight, random_state=RANDOM_STATE, n_jobs=-1
         )
         fold_model.fit(features[train_idx], mask[train_idx])
-        predicted = fold_model.predict(features[test_idx])
         mangrove_column = list(fold_model.classes_).index(1)
         probability = fold_model.predict_proba(features[test_idx])[:, mangrove_column]
+        predicted = (probability >= decision_threshold).astype(np.uint8)
 
         oof_predicted[test_idx] = predicted
         oof_probability[test_idx] = probability
@@ -285,7 +336,7 @@ def supervised_classification(
         recalls.append(fold_metrics["recall"])
 
     final_model = RandomForestClassifier(
-        n_estimators=n_estimators, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1
+        n_estimators=n_estimators, class_weight=class_weight, random_state=RANDOM_STATE, n_jobs=-1
     )
     final_model.fit(features, mask)
 
@@ -297,6 +348,8 @@ def supervised_classification(
         "score_std": float(np.std(kappas)),
         "metric": _METRIC_NAME,
         "k_folds": k_folds,
+        "class_weight": class_weight,
+        "decision_threshold": decision_threshold,
         "feature_importances": dict(zip(feature_names, final_model.feature_importances_.astype(float).tolist())),
         "confusion_matrix": confusion_matrix(mask, oof_predicted),
         "classification_report": classification_report(mask, oof_predicted),
@@ -305,7 +358,7 @@ def supervised_classification(
     }
 
 
-def predict_raster(model, bands, swir_b11):
+def predict_raster(model, bands, swir_b11, decision_threshold=DEFAULT_DECISION_THRESHOLD):
     """Applique un modèle déjà entraîné à une scène complète (pas seulement aux pixels de
     vérité terrain), en reconstruisant exactement la même matrice de features que celle
     utilisée pour l'entraîner.
@@ -317,11 +370,20 @@ def predict_raster(model, bands, swir_b11):
     QGIS, sans dupliquer la construction des features ni toucher à _build_features() depuis
     l'extérieur de ce module.
 
+    Décide via P(mangrove) >= decision_threshold plutôt que model.predict() (qui applique
+    toujours un seuil implicite de 0,5, indépendant du seuil éventuellement utilisé par
+    supervised_classification() pour rapporter ses métriques) : decision_threshold doit
+    donc être la même valeur que celle passée à supervised_classification() pour que le
+    raster produit soit cohérent avec les métriques déjà rapportées à l'utilisateur — voir
+    DEFAULT_DECISION_THRESHOLD.
+
     Args:
         model: un estimateur scikit-learn déjà entraîné (typiquement
-            supervised_classification(...)["model"]), exposant predict().
+            supervised_classification(...)["model"]), exposant predict_proba().
         bands: np.ndarray (4, height, width) dans l'ordre BAND_ORDER — voir _build_features().
         swir_b11: np.ndarray (height, width) — voir _build_features(). Requis.
+        decision_threshold: seuil appliqué à P(mangrove) — voir DEFAULT_DECISION_THRESHOLD
+            et supervised_classification().
 
     Returns:
         np.ndarray uint8 (height, width) : 1 (mangrove) / 0 (non-mangrove).
@@ -332,11 +394,21 @@ def predict_raster(model, bands, swir_b11):
     """
     features, _feature_names = _build_features(bands, swir_b11)
     height, width = bands.shape[1], bands.shape[2]
-    return model.predict(features).astype(np.uint8).reshape(height, width)
+    mangrove_column = list(model.classes_).index(1)
+    probability = model.predict_proba(features)[:, mangrove_column]
+    return (probability >= decision_threshold).astype(np.uint8).reshape(height, width)
 
 
 def compare_classification_methods(
-    bands, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_thresholds=101, n_estimators=200
+    bands,
+    swir_b11,
+    ground_truth_mask,
+    polygon_ids,
+    k_folds=5,
+    n_thresholds=101,
+    n_estimators=200,
+    class_weight=None,
+    decision_threshold=DEFAULT_DECISION_THRESHOLD,
 ):
     """Compare le seuillage NDVI optimal au Random Forest, sur le même protocole de validation croisée.
 
@@ -351,6 +423,10 @@ def compare_classification_methods(
         polygon_ids: ndarray (height, width) d'identifiants de polygone.
         k_folds: nombre de folds de la validation croisée (identique pour les deux méthodes).
         n_thresholds: taille de la grille de seuils testée par find_optimal_threshold().
+        class_weight: transmis tel quel à supervised_classification() (voir sa docstring).
+        decision_threshold: transmis tel quel à supervised_classification() (voir sa
+            docstring et DEFAULT_DECISION_THRESHOLD) ; n'affecte pas le seuillage NDVI
+            (méthode indépendante, son propre seuil optimal est recherché séparément).
 
     Returns:
         dict structuré : résultats du seuillage NDVI, du Random Forest, écart de score
@@ -366,7 +442,14 @@ def compare_classification_methods(
         ndvi_values, ground_truth_mask, polygon_ids, k_folds=k_folds, n_thresholds=n_thresholds
     )
     rf_result = supervised_classification(
-        bands, swir_b11, ground_truth_mask, polygon_ids, k_folds=k_folds, n_estimators=n_estimators
+        bands,
+        swir_b11,
+        ground_truth_mask,
+        polygon_ids,
+        k_folds=k_folds,
+        n_estimators=n_estimators,
+        class_weight=class_weight,
+        decision_threshold=decision_threshold,
     )
 
     score_diff = rf_result["score_mean"] - threshold_result["score_mean"]

@@ -8,6 +8,7 @@ import pytest
 from mangrove_extraction.core.band_discovery import RANDOM_STATE, _stable_fold_assignment
 from mangrove_extraction.core.classification import (
     BAND_ORDER,
+    DEFAULT_DECISION_THRESHOLD,
     ClassificationError,
     compare_classification_methods,
     find_optimal_threshold,
@@ -164,6 +165,66 @@ def test_predict_raster_raises_on_missing_swir_b11(band_stack, swir_b11, ground_
 
     with pytest.raises(ClassificationError):
         predict_raster(result["model"], band_stack, None)
+
+
+def test_supervised_classification_default_class_weight_and_threshold(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
+    """Verrouille le réglage par défaut décidé le 2026-08-06 (voir METHODOLOGY.md) :
+    class_weight=None + decision_threshold=DEFAULT_DECISION_THRESHOLD (0,20), plutôt que
+    class_weight="balanced" au seuil implicite 0,5."""
+    result = supervised_classification(
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    assert result["class_weight"] is None
+    assert result["decision_threshold"] == DEFAULT_DECISION_THRESHOLD
+
+
+def test_supervised_classification_lower_threshold_increases_recall(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
+    """Un seuil de décision plus bas doit classer au moins autant de pixels en mangrove
+    (jamais moins) : propriété de monotonie attendue d'un seuillage sur une probabilité,
+    indépendante de la valeur numérique exacte retenue par ailleurs."""
+    low = supervised_classification(
+        band_stack,
+        swir_b11,
+        ground_truth_mask,
+        polygon_ids,
+        k_folds=5,
+        n_estimators=_TEST_N_ESTIMATORS,
+        decision_threshold=0.10,
+    )
+    high = supervised_classification(
+        band_stack,
+        swir_b11,
+        ground_truth_mask,
+        polygon_ids,
+        k_folds=5,
+        n_estimators=_TEST_N_ESTIMATORS,
+        decision_threshold=0.50,
+    )
+
+    low_recall = low["classification_report"]["per_class"][1]["recall"]
+    high_recall = high["classification_report"]["per_class"][1]["recall"]
+    assert low_recall >= high_recall
+
+
+def test_predict_raster_decision_threshold_changes_predicted_mangrove_count(
+    band_stack, swir_b11, ground_truth_mask, polygon_ids
+):
+    """predict_raster() doit refléter decision_threshold (pas un seuil implicite figé à
+    0,5 via model.predict()) : un seuil plus bas ne peut produire moins de pixels mangrove
+    qu'un seuil plus haut, sur la même scène et le même modèle entraîné."""
+    result = supervised_classification(
+        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=5, n_estimators=_TEST_N_ESTIMATORS
+    )
+
+    low_threshold_mask = predict_raster(result["model"], band_stack, swir_b11, decision_threshold=0.10)
+    high_threshold_mask = predict_raster(result["model"], band_stack, swir_b11, decision_threshold=0.80)
+
+    assert int(low_threshold_mask.sum()) >= int(high_threshold_mask.sum())
 
 
 def test_compare_classification_methods_returns_structured_comparison(

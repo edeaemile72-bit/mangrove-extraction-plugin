@@ -58,6 +58,29 @@ def test_run_classification_pipeline_produces_valid_geotiff(tmp_path):
     assert isinstance(result["computed_at"], str) and result["computed_at"]
 
 
+def test_run_classification_pipeline_decision_threshold_is_reported_and_applied(tmp_path):
+    """decision_threshold doit à la fois se retrouver dans le dict de résultat (traçabilité,
+    voir results_dialog.py) et affecter réellement le raster écrit — pas juste transmis sans
+    effet à supervised_classification()."""
+    output_path_low = str(tmp_path / "low.tif")
+    output_path_high = str(tmp_path / "high.tif")
+
+    result_low = run_classification_pipeline(
+        BAND_PATHS, SWIR_B11_PATH, GROUND_TRUTH_PATH, output_path_low,
+        n_estimators=_TEST_N_ESTIMATORS, decision_threshold=0.10,
+    )
+    result_high = run_classification_pipeline(
+        BAND_PATHS, SWIR_B11_PATH, GROUND_TRUTH_PATH, output_path_high,
+        n_estimators=_TEST_N_ESTIMATORS, decision_threshold=0.80,
+    )
+
+    assert result_low["decision_threshold"] == 0.10
+    assert result_high["decision_threshold"] == 0.80
+
+    with rasterio.open(output_path_low) as low, rasterio.open(output_path_high) as high:
+        assert int(low.read(1).sum()) >= int(high.read(1).sum())
+
+
 def test_run_classification_pipeline_reports_increasing_progress(tmp_path):
     output_path = str(tmp_path / "classification.tif")
     calls = []

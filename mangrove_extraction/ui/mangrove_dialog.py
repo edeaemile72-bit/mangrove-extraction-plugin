@@ -20,6 +20,7 @@ from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QLabel,
@@ -31,7 +32,7 @@ from qgis.PyQt.QtWidgets import (
 from qgis.core import QgsMapLayerProxyModel, QgsPalettedRasterRenderer, QgsProject, QgsRasterLayer
 from qgis.gui import QgsMapLayerComboBox
 
-from ..core.classification import ClassificationError
+from ..core.classification import DEFAULT_DECISION_THRESHOLD, ClassificationError
 from ..core.ground_truth import GroundTruthError
 from ..core.preprocessing import AlignmentError, BandLoadError, RasterWriteError
 from .controller import run_classification_pipeline
@@ -47,6 +48,15 @@ _N_ESTIMATORS_DEFAULT = 200
 _N_ESTIMATORS_MIN = 10
 _N_ESTIMATORS_MAX = 1000
 _N_ESTIMATORS_STEP = 10
+
+# Seuil de décision (P(mangrove) >= seuil), exposé dans l'interface plutôt que figé dans le
+# code : la valeur par défaut (voir core.classification.DEFAULT_DECISION_THRESHOLD, décision
+# du 2026-08-06, METHODOLOGY.md) reflète un arbitrage précision/rappel particulier, que
+# l'utilisateur doit pouvoir déplacer selon son propre usage (ex. rappel maximal pour une
+# première prospection de terrain, précision plus élevée pour une cartographie publiée).
+_DECISION_THRESHOLD_MIN = 0.05
+_DECISION_THRESHOLD_MAX = 0.95
+_DECISION_THRESHOLD_STEP = 0.05
 
 
 class _InputSelectionError(Exception):
@@ -116,6 +126,20 @@ class MangroveDialog(QDialog):
         self._n_estimators_spin.setSingleStep(_N_ESTIMATORS_STEP)
         self._n_estimators_spin.setValue(_N_ESTIMATORS_DEFAULT)
         params_form.addRow("Nombre d'arbres (n_estimators)", self._n_estimators_spin)
+
+        self._decision_threshold_spin = QDoubleSpinBox()
+        self._decision_threshold_spin.setRange(_DECISION_THRESHOLD_MIN, _DECISION_THRESHOLD_MAX)
+        self._decision_threshold_spin.setSingleStep(_DECISION_THRESHOLD_STEP)
+        self._decision_threshold_spin.setDecimals(2)
+        self._decision_threshold_spin.setValue(DEFAULT_DECISION_THRESHOLD)
+        params_form.addRow("Seuil de décision (P(mangrove) ≥ seuil)", self._decision_threshold_spin)
+        threshold_note = QLabel(
+            f"Défaut {DEFAULT_DECISION_THRESHOLD:.2f} (voir METHODOLOGY.md) : abaisser augmente le rappel "
+            "mangrove au prix de plus de faux positifs, l'augmenter fait l'inverse."
+        )
+        threshold_note.setWordWrap(True)
+        params_form.addRow("", threshold_note)
+
         params_group.setLayout(params_form)
         layout.addWidget(params_group)
 
@@ -184,6 +208,7 @@ class MangroveDialog(QDialog):
                 )
 
             n_estimators = self._n_estimators_spin.value()
+            decision_threshold = self._decision_threshold_spin.value()
             output_path = os.path.join(
                 tempfile.gettempdir(), f"mangrove_classification_{uuid.uuid4().hex}.tif"
             )
@@ -194,6 +219,7 @@ class MangroveDialog(QDialog):
                 ground_truth_path,
                 output_path,
                 n_estimators=n_estimators,
+                decision_threshold=decision_threshold,
                 progress_callback=self._update_progress,
             )
         except _InputSelectionError as exc:

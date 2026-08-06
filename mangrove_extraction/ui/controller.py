@@ -17,7 +17,7 @@ pour cette règle de séparation.
 
 from datetime import datetime
 
-from ..core.classification import BAND_ORDER, predict_raster, supervised_classification
+from ..core.classification import BAND_ORDER, DEFAULT_DECISION_THRESHOLD, predict_raster, supervised_classification
 from ..core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
 from ..core.preprocessing import check_alignment, load_bands, resample_swir_bands, save_classification_raster, stack_bands
 
@@ -37,6 +37,7 @@ def run_classification_pipeline(
     output_path,
     n_estimators=200,
     k_folds=5,
+    decision_threshold=DEFAULT_DECISION_THRESHOLD,
     progress_callback=None,
 ):
     """Enchaîne le pipeline complet, du chargement des bandes au raster classifié écrit sur disque.
@@ -52,6 +53,12 @@ def run_classification_pipeline(
         output_path: chemin du GeoTIFF de sortie (raster classifié).
         n_estimators: nombre d'arbres du Random Forest (voir supervised_classification()).
         k_folds: nombre de folds de la validation croisée (voir supervised_classification()).
+        decision_threshold: seuil appliqué à P(mangrove), transmis à la fois à
+            supervised_classification() (métriques hors-échantillon rapportées à
+            l'utilisateur) et à predict_raster() (raster de sortie), pour que les deux
+            restent cohérents entre eux — voir core.classification.DEFAULT_DECISION_THRESHOLD
+            et METHODOLOGY.md pour la justification du réglage par défaut (remplace
+            class_weight="balanced" depuis le 2026-08-06).
         progress_callback: callable optionnel (stage_name: str, fraction: float) -> None,
             appelé après chaque étape du pipeline (fraction croissante de 0 à 1). N'a aucune
             dépendance Qt : c'est à l'appelant (mangrove_dialog.py) de le brancher sur une
@@ -59,10 +66,10 @@ def run_classification_pipeline(
 
     Returns:
         dict {"output_path": str, "score_mean": float, "score_std": float,
-        "feature_importances": {nom_feature: importance}, "confusion_matrix": ...,
-        "classification_report": ..., "roc_auc": float, "pr_auc": float,
-        "band_names": list[str], "computed_at": str} — les six premières clés (hors
-        "band_names"/"computed_at") viennent directement de
+        "decision_threshold": float, "feature_importances": {nom_feature: importance},
+        "confusion_matrix": ..., "classification_report": ..., "roc_auc": float,
+        "pr_auc": float, "band_names": list[str], "computed_at": str} — les clés hors
+        "band_names"/"computed_at" viennent directement de
         core.classification.supervised_classification() (toutes calculées
         hors-échantillon, voir sa docstring). "band_names" et "computed_at" sont des
         métadonnées de traçabilité (voir core.validation.export_metrics_to_excel()),
@@ -97,11 +104,17 @@ def run_classification_pipeline(
     _report_progress(progress_callback, "Rasterisation des identifiants de polygone", 0.28)
 
     result = supervised_classification(
-        band_stack, swir_b11, ground_truth_mask, polygon_ids, k_folds=k_folds, n_estimators=n_estimators
+        band_stack,
+        swir_b11,
+        ground_truth_mask,
+        polygon_ids,
+        k_folds=k_folds,
+        n_estimators=n_estimators,
+        decision_threshold=decision_threshold,
     )
     _report_progress(progress_callback, "Entraînement du modèle (Random Forest, validation croisée)", 0.83)
 
-    predicted_mask = predict_raster(result["model"], band_stack, swir_b11)
+    predicted_mask = predict_raster(result["model"], band_stack, swir_b11, decision_threshold=decision_threshold)
     _report_progress(progress_callback, "Prédiction sur la scène complète", 0.93)
 
     save_classification_raster(predicted_mask, band_paths[BAND_ORDER[0]], output_path)
@@ -113,6 +126,7 @@ def run_classification_pipeline(
         "output_path": output_path,
         "score_mean": result["score_mean"],
         "score_std": result["score_std"],
+        "decision_threshold": result["decision_threshold"],
         "feature_importances": result["feature_importances"],
         "confusion_matrix": result["confusion_matrix"],
         "classification_report": result["classification_report"],

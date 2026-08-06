@@ -53,7 +53,7 @@ class ClassificationResultsDialog(QDialog):
         report = result["classification_report"]
         summary = QLabel(
             f"<b>Kappa</b> = {result['score_mean']:.3f} (± {result['score_std']:.3f}, "
-            f"{n_estimators} arbres)"
+            f"{n_estimators} arbres, seuil = {result['decision_threshold']:.2f})"
             f" &nbsp;|&nbsp; <b>Accuracy</b> = {report['accuracy']:.3f}"
             f" &nbsp;|&nbsp; <b>ROC-AUC</b> = {result['roc_auc']:.3f}"
             f" &nbsp;|&nbsp; <b>PR-AUC</b> = {result['pr_auc']:.3f}"
