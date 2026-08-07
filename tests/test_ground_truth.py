@@ -12,6 +12,7 @@ from shapely.geometry import Point
 
 from mangrove_extraction.core.ground_truth import (
     GroundTruthError,
+    check_ground_truth_coverage,
     rasterize_error_zones,
     rasterize_ground_truth,
     rasterize_polygon_groups,
@@ -93,6 +94,28 @@ def test_rasterize_polygon_groups_matches_band_shape_and_polygon_count():
     # Au plus un identifiant de groupe par polygone du fichier (certains polygones,
     # très petits ou hors de l'emprise du sous-extrait, peuvent ne couvrir aucun pixel).
     assert 0 < len(unique_groups) <= n_polygons_in_file
+
+
+def test_check_ground_truth_coverage_passes_on_real_data():
+    groups = rasterize_polygon_groups(VECTOR_PATH, REFERENCE_RASTER)
+    check_ground_truth_coverage(groups)  # ne doit lever aucune exception
+
+
+def test_check_ground_truth_coverage_raises_when_no_overlap():
+    empty_groups = np.zeros((266, 504), dtype=np.int32)
+    with pytest.raises(GroundTruthError):
+        check_ground_truth_coverage(empty_groups)
+
+
+def test_check_ground_truth_coverage_raises_below_threshold_but_not_above():
+    groups = np.zeros((10, 10), dtype=np.int32)
+    groups[0, :9] = 1  # 9 pixels couverts
+
+    with pytest.raises(GroundTruthError):
+        check_ground_truth_coverage(groups, min_pixels=10)
+
+    groups[0, 9] = 1  # 10 pixels couverts : ne doit plus lever
+    check_ground_truth_coverage(groups, min_pixels=10)
 
 
 def _write_synthetic_zones_geojson(path):

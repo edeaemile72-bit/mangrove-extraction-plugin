@@ -7,7 +7,7 @@ author=Dr EDEA O. Emile
 email=edeaemile72@gmail.com
 icon=icon.svg
 
-about=Plugin QGIS pour l'extraction automatique des mangroves à partir d'images Sentinel-2 (bandes R10 : B2, B3, B4, B8, avec intégration possible des bandes SWIR B11/B12 rééchantillonnées). Ce plugin vise la cartographie d'étendue et le suivi multi-temporel des mangroves à des fins de recherche scientifique reproductible, en s'appuyant sur des données en accès libre (Copernicus).
+about=Plugin QGIS pour l'extraction automatique des mangroves à partir d'images Sentinel-2 (bandes R10 : B2, B3, B4, B8, avec intégration possible des bandes SWIR B11/B12 rééchantillonnées). Ce plugin vise la cartographie d'étendue et le suivi multi-temporel des mangroves à des fins de recherche scientifique reproductible, en s'appuyant sur des données en accès libre (Copernicus). Important : le modèle est ré-entraîné à chaque exécution (aucun modèle préchargé) — la couche de vérité terrain sélectionnée doit toujours correspondre à la même zone géographique que les bandes Sentinel-2 utilisées, sans quoi le plugin refuse le calcul avant de le lancer.
 
 tracker=https://github.com/edeaemile72-bit/mangrove_extraction_plugin/issues
 repository=https://github.com/edeaemile72-bit/mangrove_extraction_plugin

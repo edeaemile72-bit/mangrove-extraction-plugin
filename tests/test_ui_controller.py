@@ -140,6 +140,48 @@ def test_run_classification_pipeline_propagates_ground_truth_error(tmp_path):
         )
 
 
+def test_run_classification_pipeline_propagates_ground_truth_coverage_error(tmp_path):
+    """Vérité terrain valide (champ Classe présent) mais géométriquement hors de l'emprise
+    des bandes sélectionnées : voir core.ground_truth.check_ground_truth_coverage()."""
+    from mangrove_extraction.core.ground_truth import GroundTruthError
+
+    # Emprise du sous-extrait de sample_data/ : X 408550-413590, Y 700140-702800 (EPSG:32631).
+    # Ce polygone est à des coordonnées sans rapport (loin de toute zone UTM31N réelle du
+    # projet), volontairement choisi hors emprise plutôt que juste à sa marge.
+    geojson_path = tmp_path / "out_of_bounds.geojson"
+    geojson_path.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"Classe": 1},
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [
+                                [
+                                    [0, 0],
+                                    [100, 0],
+                                    [100, 100],
+                                    [0, 100],
+                                    [0, 0],
+                                ]
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+    )
+    output_path = str(tmp_path / "classification.tif")
+
+    with pytest.raises(GroundTruthError):
+        run_classification_pipeline(
+            BAND_PATHS, SWIR_B11_PATH, str(geojson_path), output_path, n_estimators=_TEST_N_ESTIMATORS
+        )
+
+
 def test_run_classification_pipeline_propagates_band_load_error(tmp_path):
     from mangrove_extraction.core.preprocessing import BandLoadError
 

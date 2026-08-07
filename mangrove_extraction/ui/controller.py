@@ -18,7 +18,7 @@ pour cette règle de séparation.
 from datetime import datetime
 
 from ..core.classification import BAND_ORDER, DEFAULT_DECISION_THRESHOLD, predict_raster, supervised_classification
-from ..core.ground_truth import rasterize_ground_truth, rasterize_polygon_groups
+from ..core.ground_truth import check_ground_truth_coverage, rasterize_ground_truth, rasterize_polygon_groups
 from ..core.preprocessing import check_alignment, load_bands, resample_swir_bands, save_classification_raster, stack_bands
 
 # Nom de la bande SWIR rééchantillonnée dans le dict retourné par resample_swir_bands().
@@ -102,6 +102,13 @@ def run_classification_pipeline(
 
     polygon_ids = rasterize_polygon_groups(ground_truth_path, band_paths[BAND_ORDER[0]])
     _report_progress(progress_callback, "Rasterisation des identifiants de polygone", 0.28)
+
+    # Un CRS partagé (déjà vérifié par rasterize_ground_truth()/rasterize_polygon_groups())
+    # n'empêche pas un recouvrement géométrique nul si la vérité terrain sélectionnée ne
+    # correspond pas à la même zone que les bandes — vérifié explicitement ici, avant
+    # d'entraîner quoi que ce soit, pour un message d'erreur actionnable plutôt qu'un
+    # échec technique plus loin dans le pipeline (voir check_ground_truth_coverage()).
+    check_ground_truth_coverage(polygon_ids)
 
     result = supervised_classification(
         band_stack,

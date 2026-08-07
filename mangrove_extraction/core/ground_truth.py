@@ -26,6 +26,16 @@ from shapely.geometry import mapping
 # fichier vectoriel de vérité terrain.
 CLASS_FIELD = "Classe"
 
+# Nombre minimal de pixels rasterisés (toutes classes confondues) en-deçà duquel la
+# vérité terrain est considérée comme ne recouvrant pas (ou négligeablement) l'emprise
+# du raster de référence — voir check_ground_truth_coverage(). Un CRS partagé (déjà
+# vérifié par _read_ground_truth_vector()) n'empêche pas un recouvrement géométrique nul
+# si la vérité terrain et les bandes sélectionnées correspondent à des zones différentes ;
+# ce cas produirait sinon un ground_truth_mask/polygon_ids quasi entièrement à zéro, qui
+# échoue plus loin dans le pipeline avec une erreur technique peu explicite (ex.
+# RandomForestClassifier entraîné sur une seule classe) plutôt qu'avec un message clair.
+DEFAULT_MIN_COVERAGE_PIXELS = 10
+
 # Champs candidats (par ordre de priorité, insensible à la casse) pour associer un nom
 # lisible à chaque zone dans rasterize_error_zones() — ce vecteur n'a pas de schéma
 # imposé (contrairement à CLASS_FIELD pour la vérité terrain), donc pas de nom de champ
@@ -186,6 +196,39 @@ def rasterize_polygon_groups(vector_path, reference_raster_path):
     )
 
     return groups
+
+
+def check_ground_truth_coverage(polygon_ids, min_pixels=DEFAULT_MIN_COVERAGE_PIXELS):
+    """Vérifie que la vérité terrain recouvre réellement l'emprise du raster de référence.
+
+    À appeler après rasterize_polygon_groups(), avant tout entraînement : un CRS partagé
+    entre le vecteur et le raster (déjà vérifié à la lecture) ne garantit pas que les deux
+    couvrent la même zone géographique — une vérité terrain digitalisée sur un autre
+    secteur, avec le même CRS, se rasterise silencieusement en un tableau presque
+    entièrement à zéro. Sans ce garde-fou, l'échec se manifeste plus loin dans le pipeline
+    (ex. RandomForestClassifier entraîné sur une seule classe) avec un message technique
+    peu clair pour l'utilisateur final.
+
+    Args:
+        polygon_ids: np.ndarray retourné par rasterize_polygon_groups() (0 = hors de tout
+            polygone, >0 = identifiant de polygone).
+        min_pixels: nombre minimal de pixels rasterisés (toutes classes confondues)
+            en-deçà duquel le recouvrement est jugé nul ou négligeable — voir
+            DEFAULT_MIN_COVERAGE_PIXELS.
+
+    Raises:
+        GroundTruthError: si le nombre de pixels rasterisés est strictement inférieur à
+            min_pixels, avec un message actionnable (pas seulement un chiffre).
+    """
+    n_covered = int(np.count_nonzero(polygon_ids))
+    if n_covered < min_pixels:
+        raise GroundTruthError(
+            "La couche de vérité terrain sélectionnée ne recouvre pas (ou très peu) l'emprise des "
+            f"bandes choisies ({n_covered} pixel(s) recouvert(s) sur {np.asarray(polygon_ids).size}, "
+            f"seuil minimal {min_pixels}). Vérifiez que vous utilisez une vérité terrain correspondant "
+            "à la même zone géographique que vos images, ou digitalisez de nouveaux polygones sur "
+            "cette zone."
+        )
 
 
 def _detect_id_field(fields):

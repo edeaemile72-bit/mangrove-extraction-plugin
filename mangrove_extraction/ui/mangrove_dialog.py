@@ -112,7 +112,12 @@ class MangroveDialog(QDialog):
         self._ground_truth_combo.setFilters(QgsMapLayerProxyModel.PolygonLayer)
         gt_form.addRow("Couche de polygones", self._ground_truth_combo)
         gt_group.setLayout(gt_form)
-        gt_note = QLabel("Le champ « Classe » (0/1, sans valeur nulle) est requis dans la couche.")
+        gt_note = QLabel(
+            "Le champ « Classe » (0/1, sans valeur nulle) est requis dans la couche. Cette couche doit "
+            "aussi correspondre à la même zone géographique que les bandes sélectionnées ci-dessus : le "
+            "modèle est ré-entraîné à chaque exécution (rien n'est préchargé), une vérité terrain sans "
+            "recouvrement avec l'emprise des bandes est donc rejetée avant tout calcul."
+        )
         gt_note.setWordWrap(True)
         gt_group_layout = QVBoxLayout()
         gt_group_layout.addWidget(gt_group)

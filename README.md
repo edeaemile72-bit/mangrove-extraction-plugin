@@ -6,7 +6,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour le contexte scientifique et méthodologique du 
 
 ## État actuel
 
-Scaffolding initial uniquement : le plugin se charge dans QGIS et affiche un message de confirmation via une entrée de menu. Aucune logique de traitement d'image n'est implémentée pour l'instant.
+Pipeline de classification complet et fonctionnel : chargement/vérification des bandes, indices spectraux, découverte automatique de combinaisons de bandes, classification supervisée (Random Forest, config à 8 descripteurs — B02/B03/B04/B08 + NDVI/NDWI/MNDWI/B11), validation croisée par polygone, post-traitement, et une interface QGIS (dialogue de classification + dialogue de résultats avec export Excel). Voir [METHODOLOGY.md](METHODOLOGY.md) pour l'état détaillé de chaque module et les décisions en cours.
 
 ## Installation pour test dans QGIS
 
@@ -14,9 +14,16 @@ Scaffolding initial uniquement : le plugin se charge dans QGIS et affiche un mes
    - Windows : `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`
    - Linux : `~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/`
    - macOS : `~/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/`
-2. Copier (ou créer un lien symbolique vers) le dossier `mangrove_extraction/` de ce dépôt dans le dossier des plugins repéré ci-dessus.
+2. Copier (ou créer un lien symbolique vers) le dossier `mangrove_extraction/` de ce dépôt dans le dossier des plugins repéré ci-dessus (ou extraire directement une archive `mangrove_extraction-v*.zip` générée depuis un commit du dépôt).
 3. Lancer QGIS, ouvrir **Extensions → Gérer/Installer les extensions → Installées**, et cocher **Mangrove Extraction** pour l'activer.
-4. Une entrée **Mangrove Extraction** apparaît dans le menu **Raster**. Cliquer dessus doit afficher le message « Plugin chargé ».
+4. Une icône **Mangrove Extraction** apparaît dans le menu **Extensions** et dans une barre d'outils dédiée. Cliquer dessus ouvre le dialogue de classification.
+5. Voir la section « Checklist de test manuel dans QGIS » de [METHODOLOGY.md](METHODOLOGY.md) pour une liste de vérifications à dérouler après toute nouvelle installation — l'interface QGIS n'étant pas testable par `pytest` (dépendance `qgis.gui`), c'est le seul filet de sécurité avant un usage réel.
+
+## Vérité terrain et emprise raster : une contrainte à respecter à chaque exécution
+
+**Le plugin ré-entraîne le modèle à chaque lancement — aucun modèle n'est préchargé ou réutilisé d'une exécution à l'autre.** La couche de vérité terrain sélectionnée dans le dialogue doit donc systématiquement correspondre à la **même zone géographique** que les bandes Sentinel-2 sélectionnées pour ce lancement précis. Un CRS identique entre la vérité terrain et les bandes ne suffit pas à garantir cela : deux couches peuvent partager le même système de référence (ex. EPSG:32631) tout en couvrant des zones totalement disjointes.
+
+Si la vérité terrain sélectionnée ne recouvre pas (ou quasiment pas) l'emprise des bandes, le plugin refuse le calcul **avant** de lancer l'entraînement, avec un message explicite plutôt qu'un échec technique en cours de traitement (voir `core.ground_truth.check_ground_truth_coverage()`, appelée par `ui.controller.run_classification_pipeline()`). Si vous voyez ce message : vérifiez que la couche de vérité terrain chargée correspond bien à la scène Sentinel-2 en cours de traitement, ou digitalisez de nouveaux polygones directement sur cette zone.
 
 ## Développement
 
