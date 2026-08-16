@@ -6,6 +6,13 @@ le module de découverte automatique de combinaison de bandes développé dans
 une session ultérieure (voir CLAUDE.md) — ce ne sont pas la méthode finale
 du plugin.
 
+RATIO_B04_B08 et RATIO_B02_B04, à la fin de ce fichier, sont d'une autre
+nature : ce ne sont PAS des indices publiés dans la littérature, mais des
+candidats originaux issus de l'exploration MTDI Phase 1
+(scripts/explore_mtdi_candidates.py) sur les 172 polygones de vérité
+terrain de ce projet — voir leur docstring respectif pour le détail de
+leur sélection.
+
 Module pur Python (numpy uniquement) : aucune dépendance à qgis.core /
 qgis.gui, testable avec pytest sans lancer QGIS. Les fonctions prennent des
 tableaux numpy en entrée (le chargement depuis des fichiers est du ressort
@@ -121,3 +128,40 @@ def cmri(nir, red, green, swir=None):
 
     result = ndvi(nir, red) - mndwi(green, swir)
     return result.astype(np.float32)
+
+
+def _ratio(a, b):
+    """Calcule a / b en float32, sans crash ni warning sur division par zéro (0.0 par
+    convention à dénominateur nul, même choix que _normalized_difference ci-dessus)."""
+    a = a.astype(np.float32)
+    b = b.astype(np.float32)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        result = np.true_divide(a, b)
+
+    return np.where(b == 0, np.float32(0.0), result).astype(np.float32)
+
+
+def ratio_b04_b08(red, nir):
+    """RATIO_B04_B08 = B04 / B08 — ratio rouge / proche infrarouge.
+
+    Candidat original issu de l'exploration MTDI Phase 1
+    (scripts/explore_mtdi_candidates.py, sur les 172 polygones de vérité
+    terrain) : le plus important en Random Forest multivarié (features déjà
+    établies + candidat) et le plus significatif (Mann-Whitney, p corrigée
+    Benjamini-Hochberg < 1e-9) pour distinguer Mangrove de Fourré littoral à
+    tendance marécageuse — la principale classe de confusion sur cet axe.
+    """
+    return _ratio(red, nir)
+
+
+def ratio_b02_b04(blue, red):
+    """RATIO_B02_B04 = B02 / B04 — ratio bleu / rouge.
+
+    Candidat original issu de l'exploration MTDI Phase 1
+    (scripts/explore_mtdi_candidates.py, sur les 172 polygones de vérité
+    terrain) : le plus significatif (Mann-Whitney, p corrigée
+    Benjamini-Hochberg ≈ 1e-5) pour distinguer Mangrove de Cocoteraie — la
+    seconde classe de confusion ciblée par MTDI.
+    """
+    return _ratio(blue, red)

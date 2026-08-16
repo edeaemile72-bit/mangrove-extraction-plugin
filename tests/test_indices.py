@@ -5,7 +5,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mangrove_extraction.core.indices import MissingBandError, cmri, mndwi, mvi, ndvi, ndwi
+from mangrove_extraction.core.indices import (
+    MissingBandError,
+    cmri,
+    mndwi,
+    mvi,
+    ndvi,
+    ndwi,
+    ratio_b02_b04,
+    ratio_b04_b08,
+)
 from mangrove_extraction.core.preprocessing import load_bands, resample_swir_bands
 
 SUBSET_DIR = Path(__file__).resolve().parent.parent / "sample_data" / "subset"
@@ -107,3 +116,32 @@ def test_cmri_computes_without_error_with_real_swir(bands, swir_b11):
     assert result.dtype == np.float32
     assert result.shape == bands["B08"]["data"].shape
     assert not np.any(np.isnan(result))
+
+
+def test_ratio_b04_b08_computes_without_error(bands):
+    result = ratio_b04_b08(bands["B04"]["data"], bands["B08"]["data"])
+
+    assert result.dtype == np.float32
+    assert result.shape == bands["B04"]["data"].shape
+    assert not np.any(np.isnan(result))
+    assert not np.any(np.isinf(result))
+
+
+def test_ratio_b02_b04_computes_without_error(bands):
+    result = ratio_b02_b04(bands["B02"]["data"], bands["B04"]["data"])
+
+    assert result.dtype == np.float32
+    assert result.shape == bands["B02"]["data"].shape
+    assert not np.any(np.isnan(result))
+    assert not np.any(np.isinf(result))
+
+
+def test_ratio_zero_denominator_returns_zero_not_nan():
+    numerator = np.array([1.0, 2.0, 0.0], dtype=np.float32)
+    denominator = np.array([0.0, 4.0, 0.0], dtype=np.float32)
+
+    result = ratio_b04_b08(numerator, denominator)
+
+    assert result[0] == 0.0
+    assert result[2] == 0.0
+    assert result[1] == pytest.approx(0.5)
