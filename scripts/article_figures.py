@@ -23,6 +23,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib_scalebar.scalebar import ScaleBar
 
 REPO_ROOT = r"C:\Users\HP\mangrove_extraction_plugin"
 sys.path.insert(0, REPO_ROOT + r"\scripts")
@@ -235,11 +236,39 @@ def fig5_ground_truth_map(bands, height, width, transform):
                   "(tile T31NDH, Bénin coast, 2026-05-27)", fontweight="bold", fontsize=10.5)
     ax.set_xlabel("Easting (m, EPSG:32631)")
     ax.set_ylabel("Northing (m, EPSG:32631)")
+
+    # Barre d'echelle (coin inferieur gauche, sur la lagune -- fond sombre, aucun
+    # polygone ni la legende, qui est en haut a droite, ne s'y trouvent). dx=1 car
+    # les axes sont deja en metres (EPSG:32631 projete).
+    scalebar = ScaleBar(
+        dx=1, units="m", dimension="si-length", location="lower left",
+        box_alpha=0.75, box_color="white", color="black",
+        font_properties={"size": 9}, scale_loc="top", pad=0.6, border_pad=0.6,
+    )
+    ax.add_artist(scalebar)
+
+    # Fleche du nord (coin inferieur droit, sur l'ocean/la plage -- zone degagee,
+    # sans polygone, distincte de la legende (haut droite) et de la barre
+    # d'echelle (bas gauche)). Repere axes (0..1) : reste au meme endroit relatif
+    # quelle que soit l'emprise de la carte. Grille projetee UTM (EPSG:32631),
+    # donc "vers le haut" = plein nord exactement. Contour blanc (path_effects)
+    # pour rester lisible quel que soit le fond (eau sombre ou sable clair).
+    import matplotlib.patheffects as pe
+
+    arrow = ax.annotate(
+        "N", xy=(0.94, 0.17), xytext=(0.94, 0.05), xycoords="axes fraction",
+        textcoords="axes fraction", ha="center", va="center", fontsize=13,
+        fontweight="bold", color="black",
+        arrowprops=dict(arrowstyle="-|>", color="black", lw=2.2, mutation_scale=22,
+                         path_effects=[pe.withStroke(linewidth=3, foreground="white")]),
+    )
+    arrow.set_path_effects([pe.withStroke(linewidth=3, foreground="white")])
+
     fig.tight_layout()
     out = os.path.join(OUT_DIR, "fig5_ground_truth_map.png")
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", dpi=600)
     plt.close(fig)
-    print(f"  saved: {out}")
+    print(f"  saved: {out} (600 dpi)")
 
 
 def main():
