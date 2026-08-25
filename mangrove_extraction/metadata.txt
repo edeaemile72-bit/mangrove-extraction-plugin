@@ -1,13 +1,13 @@
 [general]
 name=Mangrove Extraction
 qgisMinimumVersion=3.0
-description=Extraction automatique des mangroves par télédétection Sentinel-2
+description=Automatic mangrove extraction from Sentinel-2 remote sensing imagery
 version=0.1.0
 author=Dr EDEA O. Emile
 email=edeaemile72@gmail.com
 icon=icon.svg
 
-about=Plugin QGIS pour l'extraction automatique des mangroves à partir d'images Sentinel-2 (bandes R10 : B2, B3, B4, B8, avec intégration possible des bandes SWIR B11/B12 rééchantillonnées). Ce plugin vise la cartographie d'étendue et le suivi multi-temporel des mangroves à des fins de recherche scientifique reproductible, en s'appuyant sur des données en accès libre (Copernicus). Important : le modèle est ré-entraîné à chaque exécution (aucun modèle préchargé) — la couche de vérité terrain sélectionnée doit toujours correspondre à la même zone géographique que les bandes Sentinel-2 utilisées, sans quoi le plugin refuse le calcul avant de le lancer.
+about=QGIS plugin for automatic mangrove extraction from Sentinel-2 imagery (R10 bands: B2, B3, B4, B8, with optional integration of resampled SWIR bands B11/B12). This plugin targets extent mapping and multi-temporal monitoring of mangroves for reproducible scientific research, relying on freely available data (Copernicus). Important: the model is retrained on every run (no preloaded model) -- the selected ground-truth layer must always correspond to the same geographic area as the Sentinel-2 bands in use, otherwise the plugin refuses the computation before it starts.
 
 tracker=https://github.com/edeaemile72-bit/mangrove-extraction-plugin/issues
 repository=https://github.com/edeaemile72-bit/mangrove-extraction-plugin
