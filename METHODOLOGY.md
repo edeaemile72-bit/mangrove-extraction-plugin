@@ -56,7 +56,7 @@ Résultat de `find_best_combination()` (Bhattacharyya, découpage déterministe 
 - `threshold_classification()` + `find_optimal_threshold()` : seuillage simple d'un indice (NDVI par défaut), seuil optimal choisi par grille (101 valeurs) sur le Kappa de Cohen moyen inter-fold — métrique retenue plutôt que l'exactitude brute car robuste au déséquilibre de classes très marqué de ce jeu de données (≈0,8 % de pixels mangrove), conformément à CLAUDE.md (« indice Kappa » explicitement cité comme sortie de validation attendue).
 - `supervised_classification()` : Random Forest (`class_weight="balanced"` pour la même raison de déséquilibre), features = bandes brutes B02/B03/B04/B08 + NDVI, entraîné et évalué par fold (contrairement au seuillage, qui n'a pas de paramètre appris).
 
-**Résultat — 2026-07-30, vérité terrain réelle (131 polygones, protocole GroupKFold 5-fold, historique — protocole depuis remplacé, voir « Stabilisation du découpage k-fold » ; non recalculé car superseded par la config à 7 features de la section « Intégration du SWIR comme feature du Random Forest ») :**
+**Résultat — 2026-07-30, vérité terrain réelle (131 polygones, protocole GroupKFold 5-fold, historique — protocole depuis remplacé, voir « Stabilisation du découpage k-fold »).** ⚠️ Recalculé depuis sous le protocole unifié de publication (172 polygones, config C à 8 features, `class_weight=None`, seuil 0,20) — voir « Recalcul unifié des tableaux pour publication » en fin de document (2026-08-17) pour les chiffres retenus dans l'article :
 
 | méthode | Kappa (moyenne ± écart-type) |
 |---|---|
@@ -168,6 +168,8 @@ Tous les écarts (valeurs d'origine comme corrigées) sont statistiquement signi
 **Historique — 2026-08-03, protocole GroupKFold, obsolète.** Résultat initial (`class_weight="balanced"`, `RANDOM_STATE=42`) : Kappa global A=0,4157 / B=0,4235 / C=0,4199 / **D=0,4265** ; Kappa moyen sur 85 zones A=0,0353 / B=0,2000 / **C=0,2235 / D=0,2235** ; cocoteraie FP A=19 / B=7 / **C=6** / D=8. Sur cette base, D (B11 brut) avait été retenu comme meilleur compromis performance globale + zones + cocoteraie. Calculé sous `GroupKFold(shuffle=True, random_state=RANDOM_STATE)`, remplacé depuis (voir « Stabilisation du découpage k-fold »). **Recalculé ci-dessous — la conclusion se nuance sous le nouveau protocole, voir la discussion après les tableaux.**
 
 **Résultat — 2026-08-03, protocole de découpage déterministe stabilisé, vérité terrain actuelle (176 polygones) :**
+
+**⚠️ Tableau calculé sous un protocole différent (176 polygones, `class_weight="balanced"`) de celui retenu pour l'article (172 polygones, `class_weight=None`, seuil 0,20) — non comparable terme à terme. Voir « Recalcul unifié des tableaux pour publication » en fin de document (2026-08-17) pour les chiffres cités dans l'article publié.**
 
 | | A : base (6 feat.) | B : +MNDWI (7) | C : +MNDWI+B11 (8) | D : +B11 seul (7) |
 |---|---|---|---|---|
@@ -342,7 +344,7 @@ La comparaison Mangrove/Cocoteraie, non concernée par la correction, reste quas
 
 **Point de départ : un balayage de `class_weight` montre un dilemme entre Kappa et pouvoir de classement.** Sur la vérité terrain corrigée à 172 polygones (config C, 8 features), `class_weight="balanced"` obtient le meilleur Kappa au seuil de décision implicite 0,5 (0,4133) mais le pire PR-AUC des configurations comparées (0,3520), tandis que `class_weight=None` obtient le meilleur PR-AUC (0,3716 — meilleur pouvoir de classement intrinsèque du modèle, indépendant de tout seuil) mais un rappel mangrove insuffisant à 0,5 (Kappa seulement 0,2679 à ce seuil). Interprétation : `class_weight=None` produit le modèle sous-jacent le plus discriminant, mais son seuil de décision par défaut (0,5) n'est pas adapté à la faible prévalence de la mangrove (≈0,8 % des pixels) — la question posée est de savoir si ajuster ce seuil a posteriori, plutôt que déformer la fonction de coût à l'entraînement via `class_weight`, permet de retrouver un Kappa et un rappel au moins aussi bons que `balanced`, sans sacrifier le pouvoir de classement supérieur de `None`.
 
-**Balayage de seuil sur les probabilités hors-échantillon (0,10 à 0,50, pas 0,05), un seul entraînement `class_weight=None` :**
+**Balayage de seuil sur les probabilités hors-échantillon (0,10 à 0,50, pas 0,05), un seul entraînement `class_weight=None` :** *(⚠️ table recalculée avec de légères différences lors de la finalisation de l'article — voir « Recalcul unifié des tableaux pour publication », 2026-08-17, en fin de document, pour les valeurs finales retenues dans l'article publié.)*
 
 | seuil | Kappa | accuracy | précision mangrove | rappel mangrove | F1 | TN | FP | FN | TP |
 |---|---|---|---|---|---|---|---|---|---|
@@ -440,3 +442,34 @@ Au seuil 0,20, `class_weight=None` + seuillage a posteriori bat `class_weight="b
 **Bilan : 5 candidats testés au total (RATIO_B04_B08, RATIO_B02_B04, COMBO3_B08_mean_B03_B04, ND_B08_B12, ND_B02_B04), 0/5 n'améliorent le RF pixel.** Chacun obtient pourtant une importance RF individuelle non négligeable (0,08 à 0,15) une fois ajouté — mais les importances des 8 features de la Config A baissent proportionnellement en retour dans chaque configuration testée : signe de redondance avec l'information spectrale déjà capturée par NDVI/NDWI/MNDWI/B11, pas d'apport complémentaire réel au niveau pixel, malgré un signal univarié net au niveau polygone en Phase 1. Confirme, plus nettement que pour NDWI/B11 en son temps (qui avaient fini par apporter un vrai gain), que le rang univarié ne prédit pas l'utilité multivariée.
 
 **Décision : MTDI abandonné pour la classification pixel (`core/classification.py` inchangé).** `_build_features()`/`supervised_classification()` conservent leurs 8 features de production (B02,B03,B04,B08,NDVI,NDWI,MNDWI,B11), aucune modification de code de production. `ratio_b04_b08()`/`ratio_b02_b04()` restent dans `core/indices.py` (documentés, harmless, non branchés nulle part). Scripts de diagnostic conservés pour reproductibilité et traçabilité de la démarche : `scripts/explore_mtdi_candidates.py` (Phase 1), `scripts/test_mtdi_features_rf.py`, `scripts/test_mtdi_config_c_no_mndwi.py`, `scripts/test_mtdi_decision_threshold.py`, `scripts/test_mtdi_threshold_recall.py`, `scripts/test_mtdi_pr_auc.py`, `scripts/test_mtdi_extra_candidates.py`.
+
+### Recalcul unifié des tableaux pour publication (seuillage NDVI, configurations SWIR, balayage de seuil) — 2026-08-17
+
+**Problème comblé rétroactivement.** Le commit `3aae52d` (2026-08-17, *« Recalcul unifié des tableaux article (configs SWIR + seuillage NDVI) et figures »*) avait recalculé, pour les besoins de l'article, les tableaux des sections « Classification : seuillage NDVI vs Random Forest », « Intégration du SWIR comme feature du Random Forest » et « Seuillage a posteriori vs pondération des classes », sous un **protocole unique et cohérent** (vérité terrain actuelle à 172 polygones, `class_weight=None`, `decision_threshold=0,20`, config 8-features) — remplaçant un mélange d'états antérieurs (176 ou 131 polygones, `class_weight="balanced"`, seuil implicite 0,5) qui rendait ces tableaux incomparables entre eux et avec l'article. Ce recalcul n'avait alors été écrit que dans `scripts/article_figures.py`, jamais reporté dans ce document — corrigé ici, a posteriori, conformément au principe 5 de CLAUDE.md (documentation méthodologique en continu).
+
+**Configurations SWIR (A/B/C/D), sous protocole unifié — à comparer aux tables de la section « Intégration du SWIR comme feature du Random Forest » ci-dessus, calculées sous un protocole différent (176 polygones, `class_weight="balanced"`) et donc non comparables terme à terme :**
+
+| Configuration | Kappa global | Kappa moyen par zone (n=85) | Zones à Kappa=0 | FP cocoteraie (/322 px) |
+|---|---|---|---|---|
+| A — base (6 feat.) | 0,4275 ± 0,0608 | 0,0471 | 81/85 | 28 (8,70 %) |
+| B — +MNDWI (7 feat.) | 0,4422 ± 0,0561 | 0,0941 | 77/85 | 25 (7,76 %) |
+| C — +MNDWI+B11 (8 feat., production) | 0,4423 ± 0,0503 | 0,1059 | 76/85 | 26 (8,07 %) |
+| D — +B11 seul (7 feat.) | 0,4429 ± 0,0518 | 0,0941 | 77/85 | 27 (8,39 %) |
+
+Sous ce protocole, les quatre configurations sont nettement plus proches qu'annoncé par le tableau historique (Kappa global 0,4275-0,4429, quasi indiscernables compte tenu de l'écart-type inter-fold ≈0,05-0,06) — **D est désormais marginalement en tête sur le Kappa global, pas C**. La configuration C reste néanmoins la mieux justifiée sur les deux axes où une séparation significative persiste : le Kappa moyen par zone le plus élevé (0,1059, contre 0,0941 pour B et D) et un taux de faux positifs cocoteraie non-pire (8,07 %, B étant marginalement meilleur à 7,76 %, pas D comme rapporté à l'origine). **Ce recalcul confirme le choix qualitatif de C comme configuration par défaut, mais sur une marge nettement plus modeste que celle qui avait motivé la décision du 2026-08-04** — enseignement gardé explicite dans l'article plutôt que silencieusement écrasé : une décision de sélection de features validée sous un régime de gestion du déséquilibre de classe (`class_weight="balanced"`) ne se transfère pas automatiquement avec la même ampleur une fois ce régime changé (`class_weight=None` + seuil calibré, décision du 2026-08-06).
+
+**Seuillage NDVI vs Random Forest, sous protocole unifié — met à jour la section « Classification : seuillage NDVI vs Random Forest », dont le tableau à 131 polygones/5 features est désormais définitivement obsolète, pas seulement non recalculé.** Seuil NDVI optimal inchangé (0,4686, insensible aux features du Random Forest) : Kappa = 0,1921 ± 0,0509. Random Forest (config C, 8 features, protocole unifié) : Kappa = 0,4423 ± 0,0503 — écart de +0,2501, bien au-delà de l'écart-type inter-fold de chaque méthode. Conclusion qualitative inchangée (Random Forest retenu comme méthode principale), chiffre du Random Forest mis à jour.
+
+**Balayage du seuil de décision — met à jour le tableau de la section « Seuillage a posteriori vs pondération des classes » — sur la scène complète (172 polygones, 1 103 pixels mangrove) :**
+
+| Seuil | Rappel mangrove | Précision mangrove | Pixels mangrove manqués (/1 103) |
+|---|---|---|---|
+| 0,05 | 87,9 % | 24,3 % | 133 |
+| 0,10 | 81,2 % | 29,4 % | 207 |
+| 0,20 (défaut production) | 64,3 % | 35,2 % | 394 |
+| 0,30 | 48,5 % | 40,5 % | 568 |
+| 0,50 | 20,2 % | 47,6 % | 880 |
+
+Ces valeurs diffèrent légèrement de celles du tableau de balayage de seuil du 2026-08-06 (ex. 403 pixels manqués à 0,20 contre 394 ici, 218 contre 207 à 0,10) — écart mineur (≤ 9 pixels sur les seuils intermédiaires), sans changement de conclusion (seuil 0,20 toujours retenu comme défaut de production, compromis rappel/précision inchangé), mais **le tableau du 2026-08-06 doit désormais être lu comme historique** : celui-ci le remplace, calculé au moment de la finalisation de l'article sous exactement le même protocole que le reste de ce recalcul unifié.
+
+**Portée.** Ce recalcul ne change aucune conclusion qualitative déjà actée dans ce document (C reste la configuration SWIR par défaut, Random Forest reste préféré au seuillage NDVI, seuil 0,20 reste le défaut de production) — il aligne les chiffres cités dans ce document avec ceux effectivement publiés dans l'article, et clôt l'écart de documentation relevé lors de la relecture croisée article/METHODOLOGY.md du 2026-08-24.

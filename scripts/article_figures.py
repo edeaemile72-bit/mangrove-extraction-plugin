@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Genere les figures scientifiques de l'article (matplotlib, PNG 300 dpi) :
+Genere les figures scientifiques de l'article (matplotlib, PNG 600 dpi) :
 
   fig1_boxplots_indices_by_class.png   : NDVI/NDWI/MNDWI par classe (pixel)
   fig2_feature_importance_dilution.png : importances RF, Config A vs B (MTDI)
@@ -8,12 +8,14 @@ Genere les figures scientifiques de l'article (matplotlib, PNG 300 dpi) :
   fig4_mtdi_top_candidates.png         : Top candidats MTDI Phase 1 (importance RF)
   fig5_ground_truth_map.png            : carte des polygones de verite terrain
                                           sur composite couleur reelle Sentinel-2
+  fig6_qc_illustration.png             : NDVI/NDWI des 2 polygones re-etiquetes
+                                          vs exemples genuins (controle qualite)
 
-Les donnees des figures 2, 3 et 4 sont deja connues (resultats deja obtenus
-et rapportes cette session / dans METHODOLOGY.md) -- reprises telles
-quelles, pas recalculees. Les figures 1 et 5 necessitent une extraction
-de donnees supplementaire (valeurs de pixels par classe, composite RGB),
-faite ici.
+Les donnees des figures 2, 3, 4 et 6 sont deja connues (resultats deja
+obtenus et rapportes cette session / dans METHODOLOGY.md) -- reprises
+telles quelles, pas recalculees. Les figures 1 et 5 necessitent une
+extraction de donnees supplementaire (valeurs de pixels par classe,
+composite RGB), faite ici.
 """
 import os
 import sys
@@ -40,7 +42,7 @@ plt.rcParams.update({
     "axes.spines.top": False,
     "axes.spines.right": False,
     "figure.dpi": 150,
-    "savefig.dpi": 300,
+    "savefig.dpi": 600,
 })
 
 CLASS_COLORS = {"Mangrove": "#2E7D32", "Cocoteraie": "#F9A825",
@@ -161,8 +163,8 @@ def fig3_threshold_tradeoff():
     ax2.tick_params(axis="y", labelcolor="#5C6BC0")
 
     lines = [l1, l2, l3]
-    ax1.legend(lines, [line.get_label() for line in lines], frameon=False, loc="center right",
-               fontsize=9)
+    ax1.legend(lines, [line.get_label() for line in lines], frameon=False,
+               loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=1, fontsize=9)
     ax1.set_title("Precision/recall trade-off vs. zone-level kappa across decision thresholds",
                   fontweight="bold")
     fig.tight_layout()
@@ -271,6 +273,56 @@ def fig5_ground_truth_map(bands, height, width, transform):
     print(f"  saved: {out} (600 dpi)")
 
 
+def fig6_qc_illustration():
+    print("Figure 6 : controle qualite -- polygones re-etiquetes vs exemples genuins...")
+    from matplotlib.patches import Patch
+
+    categories = [
+        "Relabelled #1\n(8.54 ha, was\n\"Brackish thicket\")",
+        "Relabelled #2\n(6.45 ha, was\n\"Brackish thicket\")",
+        "Genuine brackish\nthicket (unchanged,\nn=9 px)",
+        "Genuine water\n(unchanged, n=84 px)",
+    ]
+    ndvi_values = [0.039, 0.007, 0.183, -0.006]
+    ndwi_values = [-0.030, -0.016, -0.153, 0.003]
+
+    colors_ndvi = ["#cb4335", "#cb4335", "#388e3c", "#1f618d"]
+    colors_ndwi = ["#ec9ec0", "#ec9ec0", "#a2c4a4", "#aed6f1"]
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    x = np.arange(len(categories))
+    width = 0.35
+
+    ax.bar(x - width / 2, ndvi_values, width, color=colors_ndvi, label="NDVI", edgecolor="none")
+    ax.bar(x + width / 2, ndwi_values, width, color=colors_ndwi, hatch="//",
+           edgecolor="black", linewidth=0.6, label="NDWI")
+    ax.axhline(0, color="black", linewidth=0.8, zorder=3)
+
+    ax.set_title("Ground-truth quality control: spectral signature of the two largest\n"
+                  "relabelled polygons vs. genuine examples of each class",
+                  fontsize=11, fontweight="bold", pad=12)
+    ax.set_ylabel("Index value (per-polygon pixel mean)", fontsize=11)
+    ax.set_xticks(x)
+    ax.set_xticklabels(categories, fontsize=9)
+    ax.tick_params(axis="y", labelsize=11)
+    ax.grid(axis="y", linestyle="-", alpha=0.2, color="gray")
+    ax.set_axisbelow(True)
+    ax.spines["left"].set_linewidth(0.8)
+    ax.spines["bottom"].set_linewidth(0.8)
+
+    legend_elements = [
+        Patch(facecolor="gray", edgecolor="none", label="NDVI"),
+        Patch(facecolor="lightgray", hatch="//", edgecolor="black", linewidth=0.6, label="NDWI"),
+    ]
+    ax.legend(handles=legend_elements, loc="upper right", frameon=False, fontsize=11)
+
+    fig.tight_layout()
+    out = os.path.join(OUT_DIR, "fig6_qc_illustration.png")
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  saved: {out}")
+
+
 def main():
     print("Construction des bandes (pour figures 1 et 5)...")
     bands, swir_b11, gt_mask, polygon_ids, zone_ids, height, width = base.build_inputs()
@@ -285,6 +337,7 @@ def main():
     fig3_threshold_tradeoff()
     fig4_mtdi_top_candidates()
     fig5_ground_truth_map(bands, height, width, transform)
+    fig6_qc_illustration()
 
     print("\nToutes les figures generees dans:", OUT_DIR)
 
