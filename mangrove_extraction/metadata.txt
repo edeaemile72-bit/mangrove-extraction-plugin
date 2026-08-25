@@ -2,7 +2,7 @@
 name=Mangrove Extraction
 qgisMinimumVersion=3.0
 description=Automatic mangrove extraction from Sentinel-2 remote sensing imagery
-version=0.1.0
+version=0.1.1
 author=Dr EDEA O. Emile
 email=edeaemile72@gmail.com
 icon=icon.svg
